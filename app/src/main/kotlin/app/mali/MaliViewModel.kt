@@ -202,9 +202,9 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   }
  }
  fun dismissRestore(){restorePreview=null}
- fun restore(){
+ fun restore(merge:Boolean=false){
   val preview=restorePreview?:return
-  perform{withContext(Dispatchers.IO){checkNotNull(repo).replace(preview)};restorePreview=null;refresh();message=t("تمت الاستعادة","Backup restored")}
+  perform{withContext(Dispatchers.IO){if(merge)checkNotNull(repo).merge(preview)else checkNotNull(repo).replace(preview)};restorePreview=null;refresh();syncInboxConfig();message=t("تمت الاستعادة","Backup restored")}
  }
  override fun onCleared(){db?.close();super.onCleared()}
 }

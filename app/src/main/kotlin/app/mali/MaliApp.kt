@@ -92,7 +92,7 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK}
  if(dialog=="account")AccountDialog(vm){dialog=""}
  if(dialog=="entry")EntryDialog(vm){dialog=""}
  if(dialog=="budget")BudgetDialog(vm){dialog=""}
- vm.restorePreview?.let{p->AlertDialog(onDismissRequest={vm.dismissRestore()},title={Text(vm.t("استبدال جميع البيانات؟","Replace all data?"))},text={Text(vm.t("تم التحقق من النسخة. الحسابات: ","Backup verified. Accounts: ")+p.accounts.size+vm.t("، الحركات: ",", transactions: ")+p.entries.size+vm.t(". ستستبدل البيانات الحالية بالكامل.",". Current data will be replaced."))},confirmButton={TextButton(onClick={vm.restore()}){Text(vm.t("استبدال","Replace"))}},dismissButton={TextButton(onClick={vm.dismissRestore()}){Text(vm.t("إلغاء","Cancel"))}})}
+ vm.restorePreview?.let{p->AlertDialog(onDismissRequest={vm.dismissRestore()},title={Text(vm.t("استعادة النسخة المشفرة","Restore encrypted backup"))},text={Text(vm.t("تم التحقق من النسخة. الحسابات: ","Backup verified. Accounts: ")+p.accounts.size+vm.t("، الحركات: ",", transactions: ")+p.entries.size+vm.t(". اختر الدمج دون تكرار أو الاستبدال الكامل. التعارضات توقف الدمج.",". Merge without duplicates or replace all data. Conflicts stop the merge."))},confirmButton={Row{TextButton(onClick={vm.restore(true)}){Text(vm.t("دمج","Merge"))};TextButton(onClick={vm.restore(false)}){Text(vm.t("استبدال","Replace"))}}},dismissButton={TextButton(onClick={vm.dismissRestore()}){Text(vm.t("إلغاء","Cancel"))}})}
 }
 @Composable private fun SectionTitle(title:String,action:String?=null,onClick:()->Unit={}){
  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(title,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f));if(action!=null)TextButton(onClick=onClick){Text(action)}}
@@ -241,7 +241,7 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
   Choice(listOf("emerald" to vm.t("زمردي","Emerald"),"navy" to vm.t("كحلي","Navy"),"plum" to vm.t("بنفسجي","Plum")),vm.palette){vm.changePalette(it)}
   OutlinedButton(onClick={vm.setLanguage()},modifier=Modifier.fillMaxWidth()){Text(if(vm.arabic)"English" else "العربية")}
   HorizontalDivider();SectionTitle(vm.t("نسخ احتياطي","Backup"))
-  Text(vm.t("ملف محلي مشفر بكلمة مرور. الاستعادة الحالية تستبدل البيانات بعد المعاينة.","Local password-encrypted file. Restore replaces data after preview."),style=MaterialTheme.typography.bodySmall)
+  Text(vm.t("ملف محلي مشفر بكلمة مرور. يمكن الدمج أو الاستبدال بعد المعاينة.","Local password-encrypted file. Merge or replace after preview."),style=MaterialTheme.typography.bodySmall)
   Button(onClick={action="export"},modifier=Modifier.fillMaxWidth(),enabled=!vm.busy){Text(vm.t("تصدير نسخة مشفرة","Export encrypted backup"))}
   OutlinedButton(onClick={action="import"},modifier=Modifier.fillMaxWidth(),enabled=!vm.busy){Text(vm.t("استعادة نسخة","Restore backup"))}
   HorizontalDivider();Text(vm.t("الخصوصية","Privacy"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)

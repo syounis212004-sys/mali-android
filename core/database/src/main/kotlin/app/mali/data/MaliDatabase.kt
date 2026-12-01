@@ -88,6 +88,15 @@ class JournalRepository(private val db:MaliDatabase){
  suspend fun budget(b:Budget)=db.withTransaction{validateBudget(b);dao.putBudget(b)}
  suspend fun rule(r:IgnoreRule)=db.withTransaction{require(r.id.matches(Regex("[a-f0-9]{64}")));dao.putRule(r)}
  suspend fun removeRule(id:String)=db.withTransaction{dao.removeRule(id)}
+ suspend fun merge(s:Snapshot)=db.withTransaction{
+  val old=read()
+  fun <T> combine(a:List<T>,b:List<T>,id:(T)->String):List<T>{
+   val map=a.associateBy(id).toMutableMap()
+   b.forEach{item->val previous=map[id(item)];require(previous==null||previous==item){"Backup conflict"};map[id(item)]=item}
+   return map.values.toList()
+  }
+  replace(Snapshot(combine(old.accounts,s.accounts){it.id},combine(old.entries,s.entries){it.id},combine(old.budgets,s.budgets){it.id},combine(old.rules,s.rules){it.id},combine(old.senders,s.senders){it.id},combine(old.sms,s.sms){it.id},combine(old.templates,s.templates){it.id}))
+ }
  suspend fun replace(s:Snapshot)=db.withTransaction{
   validateSnapshot(s)
   dao.clearEntries();dao.clearAccounts();dao.clearBudgets();dao.clearRules();dao.clearSenders();dao.clearSms();dao.clearTemplates()
