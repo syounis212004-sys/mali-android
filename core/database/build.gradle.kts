@@ -10,7 +10,7 @@ kapt { arguments { arg("room.schemaLocation", file("schemas").absolutePath) } }
 dependencies {
     api(project(":core:money"))
     api(project(":core:ledger"))
-    implementation("androidx.room:room-runtime:2.7.2")
+    api("androidx.room:room-runtime:2.7.2")
     implementation("androidx.room:room-ktx:2.7.2")
     kapt("androidx.room:room-compiler:2.7.2")
     implementation("net.zetetic:sqlcipher-android:4.10.0")

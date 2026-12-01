@@ -17,6 +17,12 @@ data class Journal(val id:String,val kind:Kind,val amount:Money,val postings:Lis
  }
 }
 object Ledger{
- fun balance(account:String,currency:Currency,entries:List<Journal>):Money=Money(currency,entries.asSequence().flatMap{it.postings.asSequence()}.filter{it.accountId==account&&it.money.currency==currency}.fold(BigInteger.ZERO){a,p->a+BigInteger.valueOf(p.money.minor)}.longValueExact())
- fun total(kind:Kind,currency:Currency,entries:List<Journal>):Money=Money(currency,entries.filter{it.kind==kind&&it.amount.currency==currency}.fold(BigInteger.ZERO){a,j->a+BigInteger.valueOf(j.amount.minor)}.longValueExact())
+ fun balance(account:String,currency:Currency,entries:List<Journal>):Money=Money(currency,entries.asSequence().flatMap{it.postings.asSequence()}.filter{it.accountId==account&&it.money.currency==currency}.fold(BigInteger.ZERO){a,p->a+BigInteger.valueOf(p.money.minor)}.toCheckedLong())
+ fun total(kind:Kind,currency:Currency,entries:List<Journal>):Money=Money(currency,entries.filter{it.kind==kind&&it.amount.currency==currency}.fold(BigInteger.ZERO){a,j->a+BigInteger.valueOf(j.amount.minor)}.toCheckedLong())
+}
+
+// BigInteger.longValueExact() is unavailable on Android API 29.
+private fun BigInteger.toCheckedLong(): Long {
+ if (bitLength() > 63) throw ArithmeticException("Money exceeds signed 64-bit range")
+ return toLong()
 }

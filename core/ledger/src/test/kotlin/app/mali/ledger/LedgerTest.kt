@@ -16,4 +16,17 @@ class LedgerTest {
  }
  @Test(expected=IllegalArgumentException::class) fun unbalancedJournalRejected(){Journal("1",Kind.EXPENSE,Money(Currency.ILS,1),listOf(Posting("a",Money(Currency.ILS,1))))}
  @Test(expected=IllegalArgumentException::class) fun negativeExpenseRejected(){Journal.create("1","a",null,Kind.EXPENSE,Money(Currency.ILS,-1))}
+
+ @Test fun exactLedgerBoundsAndOverflow(){
+  val c=Currency.ILS
+  fun income(id:String,n:Long)=Journal.create(id,"a",null,Kind.INCOME,Money(c,n))
+  fun expense(id:String,n:Long)=Journal.create(id,"a",null,Kind.EXPENSE,Money(c,n))
+  val max=income("max",Long.MAX_VALUE);val one=income("one",1)
+  val minParts=listOf(expense("max-negative",Long.MAX_VALUE),expense("one-negative",1))
+  assertEquals(Long.MAX_VALUE,Ledger.total(Kind.INCOME,c,listOf(max)).minor)
+  assertEquals(Long.MIN_VALUE,Ledger.balance("a",c,minParts).minor)
+  assertEquals(Long.MAX_VALUE,Ledger.balance("a",c,listOf(max,one,expense("offset",1))).minor)
+  assertTrue(runCatching{Ledger.total(Kind.INCOME,c,listOf(max,one))}.exceptionOrNull() is ArithmeticException)
+  assertTrue(runCatching{Ledger.balance("a",c,minParts+expense("extra",1))}.exceptionOrNull() is ArithmeticException)
+ }
 }

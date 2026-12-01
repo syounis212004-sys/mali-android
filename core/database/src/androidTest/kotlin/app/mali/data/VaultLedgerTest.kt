@@ -2,6 +2,11 @@ package app.mali.data
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import app.mali.money.Currency
+import app.mali.money.Money
+import app.mali.ledger.Journal
+import app.mali.ledger.Kind
+import app.mali.ledger.Ledger
 import org.junit.Test
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -24,5 +29,18 @@ class VaultLedgerTest{
    assertFalse(bytes.decodeToString().contains("Synthetic expense"))
    db=MaliDatabase.open(ctx,key,name);r=JournalRepository(db);assertEquals(5450L,r.snapshot().balance(a).minor)
   }finally{db.close();ctx.deleteDatabase(name)}
+ }
+
+ @Test fun exactLedgerBoundsAndOverflow(){
+  val c=Currency.ILS
+  fun income(id:String,n:Long)=Journal.create(id,"a",null,Kind.INCOME,Money(c,n))
+  fun expense(id:String,n:Long)=Journal.create(id,"a",null,Kind.EXPENSE,Money(c,n))
+  val max=income("max",Long.MAX_VALUE);val one=income("one",1)
+  val minParts=listOf(expense("max-negative",Long.MAX_VALUE),expense("one-negative",1))
+  assertEquals(Long.MAX_VALUE,Ledger.total(Kind.INCOME,c,listOf(max)).minor)
+  assertEquals(Long.MIN_VALUE,Ledger.balance("a",c,minParts).minor)
+  assertEquals(Long.MAX_VALUE,Ledger.balance("a",c,listOf(max,one,expense("offset",1))).minor)
+  assertTrue(runCatching{Ledger.total(Kind.INCOME,c,listOf(max,one))}.exceptionOrNull() is ArithmeticException)
+  assertTrue(runCatching{Ledger.balance("a",c,minParts+expense("extra",1))}.exceptionOrNull() is ArithmeticException)
  }
 }
