@@ -17,7 +17,7 @@ class BankSmsReceiver:BroadcastReceiver(){
      if(sender!=null&&parts.all{it.originatingAddress==sender}){
       val inbox=BankInbox(app)
       if(inbox.capture(IncomingSms(sender,parts.first().timestampMillis,parts.joinToString(""){it.messageBody.orEmpty()}))){
-       app.sendBroadcast(Intent("app.mali.INBOX_CHANGED").setPackage(app.packageName))
+       app.sendBroadcast(Intent("app.mali.INBOX_CHANGED").setPackage(app.packageName));BankNotices.arrived(app)
       }
      }
     }

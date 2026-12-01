@@ -13,6 +13,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 class Vault(private val context:Context){
  private val file=AtomicFile(File(context.noBackupFilesDir,"vault-v1"))
+ private val recovery=AtomicFile(File(context.noBackupFilesDir,"vault-recovery-v1"))
  private val prefs=context.getSharedPreferences("vault-control",Context.MODE_PRIVATE)
  private val alias="mali-vault-wrap-v1"
  fun configured()=file.baseFile.exists()
@@ -28,12 +29,7 @@ class Vault(private val context:Context){
   require(!configured()&&!context.getDatabasePath("mali.db").exists()&&validPin(pin))
   val dbKey=ByteArray(32).also(SecureRandom()::nextBytes)
   try{
-   val sealed=SealedFile.encrypt(dbKey,pin)
-   val cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,key(true))
-   val data=cipher.iv+cipher.doFinal(sealed)
-   val out=file.startWrite()
-   try{out.write(data);file.finishWrite(out)}catch(e:Exception){file.failWrite(out);throw e}
-   sealed.fill(0)
+   wrapPin(dbKey,pin)
    return dbKey
   }catch(e:Exception){dbKey.fill(0);throw e}
  }
@@ -52,6 +48,38 @@ class Vault(private val context:Context){
    prefs.edit().putInt("fails",count).putLong("until",System.currentTimeMillis()+seconds*1000).commit()
    throw e
   }
+ }
+ private fun wrapPin(raw:ByteArray,pin:CharArray){
+  require(validPin(pin)&&raw.size==32)
+  val sealed=SealedFile.encrypt(raw,pin)
+  try{
+   val cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,key(true))
+   val data=cipher.iv+cipher.doFinal(sealed)
+   val out=file.startWrite()
+   try{out.write(data);file.finishWrite(out)}catch(e:Exception){file.failWrite(out);throw e}
+  }finally{sealed.fill(0)}
+ }
+ fun createRecovery(pin:CharArray):String{
+  val raw=unlock(pin)
+  val random=ByteArray(32).also(SecureRandom()::nextBytes)
+  val token=android.util.Base64.encodeToString(random,android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
+  random.fill(0);val chars=token.toCharArray()
+  try{
+   val sealed=SealedFile.encrypt(raw,chars);val out=recovery.startWrite()
+   try{out.write(sealed);recovery.finishWrite(out)}catch(e:Exception){recovery.failWrite(out);throw e}
+   return token
+  }finally{raw.fill(0);chars.fill('\u0000')}
+ }
+ fun recover(token:String,newPin:CharArray):ByteArray{
+  require(configured()&&recovery.baseFile.exists()&&token.matches(Regex("[A-Za-z0-9_-]{43}"))&&validPin(newPin))
+  val chars=token.toCharArray()
+  val raw=try{SealedFile.decrypt(recovery.readFully(),chars)}finally{chars.fill('\u0000')}
+  try{require(raw.size==32);wrapPin(raw,newPin);prefs.edit().clear().commit();return raw}catch(e:Exception){raw.fill(0);throw e}
+ }
+ fun hasRecovery()=recovery.baseFile.exists()
+ fun destroy(){
+  val store=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
+  store.deleteEntry(alias);file.delete();recovery.delete();prefs.edit().clear().commit()
  }
  fun waitSeconds()=((prefs.getLong("until",0)-System.currentTimeMillis()).coerceIn(0,300000)+999)/1000
  private fun validPin(pin:CharArray)=pin.size in 6..12&&pin.all{it in '0'..'9'}

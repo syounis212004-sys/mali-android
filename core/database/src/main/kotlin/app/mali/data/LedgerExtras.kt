@@ -82,6 +82,12 @@ class LedgerExtras(private val db:MaliDatabase){
   val before=EntryJson.decode(JSONObject(rev.previous));require(before.id==entryId);revise(e,before,"UNDO",s)
  }
  suspend fun erase(entryId:String)=db.withTransaction{val s=repo.snapshot();val e=s.entries.single{it.id==entryId};require(e.deletedAt!=null);editable(s,e);dao.clearEntryRevisions(e.id);dao.deleteEntry(e.id)}
+ suspend fun purgeExpired(before:Long)=db.withTransaction{
+  val s=repo.snapshot()
+  for(e in s.entries.filter{it.deletedAt!=null&&it.deletedAt<before}){
+   editable(s,e);dao.clearEntryRevisions(e.id);dao.deleteEntry(e.id)
+  }
+ }
  companion object{
   fun validateRate(r:FxQuote){require(r.base!=r.counter&&r.rate.length in 1..50&&r.rate.matches(Regex("[0-9]+(?:\\.[0-9]{1,12})?")));Currency.valueOf(r.base);Currency.valueOf(r.counter);LocalDate.parse(r.day);require(BigDecimal(r.rate).signum()>0)}
   fun converted(s:Snapshot,base:Currency,day:LocalDate):Money?{

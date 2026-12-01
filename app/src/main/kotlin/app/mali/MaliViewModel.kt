@@ -16,6 +16,17 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  private val prefs=app.getSharedPreferences("display",0)
  private val vault=Vault(app)
  private val inbox=BankInbox(app)
+ var biometricEnabled by mutableStateOf(BiometricVault(app).configured());private set
+ var recoveryReady by mutableStateOf(vault.hasRecovery());private set
+ var recoveryToken by mutableStateOf<String?>(null);private set
+ var lockDelaySeconds by mutableStateOf(prefs.getInt("lockDelay",0));private set
+ var screenshotsAllowed by mutableStateOf(prefs.getBoolean("screenshots",false));private set
+ var trashDays by mutableStateOf(prefs.getInt("trashDays",30));private set
+ var smsNotices by mutableStateOf(prefs.getBoolean("smsNotices",false));private set
+ var publicNotices by mutableStateOf(prefs.getBoolean("publicNotices",false));private set
+ var reviewNotices by mutableStateOf(prefs.getBoolean("reviewNotices",false));private set
+ var budgetNotices by mutableStateOf(prefs.getBoolean("budgetNotices",false));private set
+ var debtNotices by mutableStateOf(prefs.getBoolean("debtNotices",false));private set
  private var inboxKey:java.security.PrivateKey?=null
  var smsEnabled by mutableStateOf(prefs.getBoolean("smsEnabled",false));private set
  var availableSenders by mutableStateOf<List<String>>(emptyList());private set
@@ -60,22 +71,65 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   if(!configured&&pin!=confirm){message=t("الرمزان غير متطابقين","PINs do not match");return}
   if(vault.waitSeconds()>0){message=t("انتظر قبل المحاولة مجددًا","Wait before retrying");return}
   perform{
-   val opened=withContext(Dispatchers.IO){
-    val chars=pin.toCharArray()
-    val raw=try{if(vault.configured())vault.unlock(chars) else vault.setup(chars)}finally{chars.fill('\u0000')}
-    var database:MaliDatabase?=null
-    try{
-     val d=MaliDatabase.open(getApplication(),raw);database=d
-     val r=JournalRepository(d);inboxKey=inbox.open(raw);Triple(d,r,r.snapshot())
-    }catch(e:Exception){database?.close();throw e}finally{raw.fill(0)}
-   }
-   db=opened.first;repo=opened.second;snapshot=opened.third;configured=true;locked=false
-   syncInboxConfig();drainInboxInternal()
+   val raw=withContext(Dispatchers.IO){val chars=pin.toCharArray();try{if(vault.configured())vault.unlock(chars)else vault.setup(chars)}finally{chars.fill('\u0000')}}
+   openRaw(raw)
   }
  }
+ private suspend fun openRaw(raw:ByteArray){
+  val opened=withContext(Dispatchers.IO){
+   var database:MaliDatabase?=null
+   try{
+    val d=MaliDatabase.open(getApplication(),raw);database=d
+    val r=JournalRepository(d);inboxKey=inbox.open(raw);Triple(d,r,r.snapshot())
+   }catch(e:Exception){database?.close();throw e}finally{raw.fill(0)}
+  }
+  db=opened.first;repo=opened.second;snapshot=opened.third;configured=true;locked=false
+  syncInboxConfig();drainInboxInternal()
+  withContext(Dispatchers.IO){LedgerExtras(checkNotNull(db)).purgeExpired(System.currentTimeMillis()-trashDays.toLong()*86400000L)};refresh()
+ }
+ fun unlockBiometric(raw:ByteArray){if(!locked||busy){raw.fill(0);return};perform{openRaw(raw)}}
+ fun recover(token:String,pin:String,confirm:String){
+  if(!locked||pin!=confirm)return
+  perform{
+   val raw=withContext(Dispatchers.IO){val chars=pin.toCharArray();try{vault.recover(token,chars)}finally{chars.fill('\u0000')}}
+   openRaw(raw)
+  }
+ }
+ fun generateRecovery(pin:String){if(!locked)perform{
+  recoveryToken=withContext(Dispatchers.IO){val chars=pin.toCharArray();try{vault.createRecovery(chars)}finally{chars.fill('\u0000')}}
+  recoveryReady=true
+ }}
+ fun dismissRecovery(){recoveryToken=null}
+ fun setBiometricEnabled(enabled:Boolean){biometricEnabled=enabled}
+ fun securityMessage(ar:String,en:String){message=t(ar,en)}
+ fun setLockDelay(seconds:Int){require(seconds in setOf(0,30,60,300));lockDelaySeconds=seconds;prefs.edit().putInt("lockDelay",seconds).apply()}
+ fun setScreenshots(allowed:Boolean){screenshotsAllowed=allowed;prefs.edit().putBoolean("screenshots",allowed).apply()}
+ fun setTrashDays(days:Int){if(!locked)perform{require(days in 1..365);trashDays=days;prefs.edit().putInt("trashDays",days).apply();withContext(Dispatchers.IO){LedgerExtras(checkNotNull(db)).purgeExpired(System.currentTimeMillis()-days.toLong()*86400000L)};refresh()}}
+ fun setNotice(key:String,value:Boolean){
+  when(key){"smsNotices"->smsNotices=value;"reviewNotices"->reviewNotices=value;"publicNotices"->publicNotices=value;"budgetNotices"->budgetNotices=value;"debtNotices"->debtNotices=value;else->return}
+  prefs.edit().putBoolean(key,value).apply()
+ }
+ fun eraseVault(pin:String){
+  if(locked)return
+  perform{
+   val ctx=getApplication<Application>()
+   withContext(Dispatchers.IO){val chars=pin.toCharArray();val raw=try{vault.unlock(chars)}finally{chars.fill('\u0000')};raw.fill(0);inbox.configure(false,emptySet())}
+   locked=true;snapshot=Snapshot();inboxKey=null;importPreview=null;restorePreview=null;availableSenders=emptyList();recoveryToken=null
+   db?.close();db=null;repo=null
+   withContext(Dispatchers.IO){
+    vault.destroy();BiometricVault(ctx).disable()
+    check(ctx.deleteDatabase("mali.db")||!ctx.getDatabasePath("mali.db").exists())
+    check(ctx.noBackupFilesDir.resolve("bank-inbox-v1").deleteRecursively()||!ctx.noBackupFilesDir.resolve("bank-inbox-v1").exists())
+    java.security.KeyStore.getInstance("AndroidKeyStore").apply{load(null);deleteEntry("mali-sms-allow-bank-inbox-v1")}
+    prefs.edit().clear().commit()
+   }
+   configured=false;biometricEnabled=false;recoveryReady=false;smsEnabled=false;hidden=true;lockDelaySeconds=0;screenshotsAllowed=false;smsNotices=false;reviewNotices=false;publicNotices=false
+  }
+ }
+
  fun lock(){
   if(busy){lockAfterWork=true;return}
-  locked=true;snapshot=Snapshot();labHistory=emptyList();labResult=null;labKeys.clear();labBody="";labSender="";restorePreview=null;message=""
+  locked=true;recoveryToken=null;snapshot=Snapshot();labHistory=emptyList();labResult=null;labKeys.clear();labBody="";labSender="";restorePreview=null;message=""
   inboxKey=null;availableSenders=emptyList();importPreview=null;db?.close();db=null;repo=null;configured=vault.configured()
  }
  private suspend fun refresh(){snapshot=withContext(Dispatchers.IO){checkNotNull(repo).snapshot()}}
@@ -126,7 +180,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   }
  }
  fun ignoreBank(e:BankEvent,learn:Boolean){if(!locked)perform{
-  withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).ignore(e.id,if(learn&&e.body!=null)IgnoreRule(BankParser.template(e.sender,e.body),t("نمط بنكي","Bank pattern"))else null)}
+  withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).ignore(e.id,if(learn&&e.body!=null)IgnoreRule(BankParser.template(e.sender,checkNotNull(e.body)),t("نمط بنكي","Bank pattern"))else null)}
   refresh()
  }}
  fun redactBank(e:BankEvent){if(!locked)perform{withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).redact(e.id)};refresh()}}

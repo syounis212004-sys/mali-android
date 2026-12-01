@@ -44,10 +44,11 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   val ref=p?.reference?.takeIf{matches}?.let{BankParser.referenceId(e.sender,a.id,it)}
   val entry=Entry(UUID.randomUUID().toString(),a.id,null,if(income)Kind.INCOME.name else Kind.EXPENSE.name,a.currency,amount.minor,title.take(150),category.take(100),e.received,e.id)
   val fee=p?.fee?.takeIf{matches&&it.minor>0}?.let{Entry(UUID.randomUUID().toString(),a.id,null,Kind.EXPENSE.name,a.currency,it.minor,"Bank fee","Bank fees",e.received,e.id+":fee")}
-  val template=if(learn&&matches&&e.body!=null)BankTemplate(BankParser.template(e.sender,e.body),e.sender,category,true)else null
-  val suggested=if(opening&&matches&&p?.balance!=null&&p.fee==null){
+  val template=if(learn&&matches&&e.body!=null)BankTemplate(BankParser.template(e.sender,checkNotNull(e.body)),e.sender,category,true)else null
+  val balance=p?.balance
+  val suggested=if(opening&&matches&&balance!=null&&p?.fee==null){
    val signed=if(income)amount.minor else -amount.minor
-   val initial=Math.subtractExact(p.balance.minor,signed)
+   val initial=Math.subtractExact(balance.minor,signed)
    Entry(UUID.randomUUID().toString(),a.id,null,Kind.OPENING.name,a.currency,initial,"Opening balance from confirmed SMS","",e.received)
   }else null
   return bank.confirm(e.id,entry,fee,ref,template,suggested,p?.balance?.takeIf{matches}?.minor)
