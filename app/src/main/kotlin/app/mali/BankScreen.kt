@@ -83,7 +83,7 @@ import java.math.BigDecimal
   }
   item{Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("السجل","History"),style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f));TextButton(onClick={history=!history}){Text(if(history)vm.t("إخفاء","Hide")else vm.t("عرض","Show"))}}}
   if(history)items(vm.snapshot.sms.filter{it.status!="REVIEW"},key={it.id}){e->
-   Column(Modifier.fillMaxWidth().padding(8.dp)){Text(e.sender+" • "+when(e.status){"POSTED"->vm.t("مسجلة","Posted");"DUPLICATE"->vm.t("مكررة","Duplicate");else->vm.t("متجاهلة","Ignored")});if(e.body!=null){Text(if(vm.hidden)"••••••" else e.body,style=MaterialTheme.typography.bodySmall);TextButton(onClick={vm.redactBank(e)}){Text(vm.t("حذف النص دون الحركة","Delete text only"))}}}
+   Column(Modifier.fillMaxWidth().padding(8.dp)){Text(e.sender+" • "+when(e.status){"POSTED"->vm.t("مسجلة","Posted");"DUPLICATE"->vm.t("مكررة","Duplicate");else->vm.t("متجاهلة","Ignored")});if(e.reason=="balance mismatch")Text(vm.t("اختلاف رصيد البنك والدفتر","Bank/ledger balance mismatch"),color=MaterialTheme.colorScheme.error);if(e.body!=null){Text(if(vm.hidden)"••••••" else e.body,style=MaterialTheme.typography.bodySmall);TextButton(onClick={vm.redactBank(e)}){Text(vm.t("حذف النص دون الحركة","Delete text only"))}}}
   }
   item{HorizontalDivider();Text(vm.t("قواعد التعلم","Learned rules"),style=MaterialTheme.typography.titleMedium)}
   items(vm.snapshot.templates,key={"t"+it.id}){t->Row(verticalAlignment=Alignment.CenterVertically){Text(t.sender+" • "+t.category,modifier=Modifier.weight(1f));TextButton(onClick={vm.removeTemplate(t)}){Text(vm.t("إلغاء","Remove"))}}}
@@ -123,6 +123,7 @@ import java.math.BigDecimal
  var category by remember{mutableStateOf(e.body?.let{b->vm.snapshot.templates.firstOrNull{it.id==BankParser.template(e.sender,b)}?.category}.orEmpty())}
  var learn by remember{mutableStateOf(false)}
  var reveal by remember{mutableStateOf(false)}
+ var opening by remember{mutableStateOf(false)}
  val a=vm.snapshot.accounts.first{it.id==account}
  val validAmount=runCatching{Money.parse(amount,Currency.valueOf(a.currency)).minor>0}.getOrDefault(false)
  AlertDialog(onDismissRequest=close,title={Text(vm.t("مراجعة الحركة","Review transaction"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -130,7 +131,7 @@ import java.math.BigDecimal
   if(!vm.hidden&&reveal)Text(e.body.orEmpty(),style=MaterialTheme.typography.bodySmall)
   TextButton(onClick={reveal=!reveal},enabled=!vm.hidden){Text(if(reveal)vm.t("إخفاء النص","Hide text")else vm.t("عرض نص الرسالة","Show SMS text"))}
   if(vm.hidden){Text(vm.t("الأرقام مخفية. أظهر المبالغ من زر العين قبل المراجعة.","Amounts are hidden. Use the eye button before reviewing."));return@Column}
-  Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){vm.snapshot.accounts.forEach{x->FilterChip(account==x.id,{account=x.id},{Text(x.name+" "+x.currency)})}}
+  Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){vm.snapshot.accounts.forEach{x->FilterChip(account==x.id,{account=x.id;opening=false},{Text(x.name+" "+x.currency)})}}
   Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){FilterChip(!income,{income=false},{Text(vm.t("مصروف","Expense"))});FilterChip(income,{income=true},{Text(vm.t("دخل","Income"))})}
   OutlinedTextField(amount,{amount=it.take(40)},label={Text(vm.t("المبلغ ","Amount ")+a.currency)},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true)
   OutlinedTextField(title,{title=it.take(150)},label={Text(vm.t("الوصف","Description"))},singleLine=true)
@@ -140,8 +141,9 @@ import java.math.BigDecimal
    Text(vm.t("رصيد الدفتر الحالي: ","Current ledger balance: ")+vm.snapshot.balance(a).format(),style=MaterialTheme.typography.bodySmall)
    Text(vm.t("لا يعدّل مالي الرصيد تلقائيًا؛ قد يختلف بسبب التاريخ أو الحجز.","Mali never overwrites the balance; date and pending holds can differ."),style=MaterialTheme.typography.bodySmall)
   }
+  if(parsed?.balance!=null&&parsed.fee==null&&vm.snapshot.entries.none{it.accountId==a.id||it.otherId==a.id})Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("اقتراح رصيد افتتاحي من رصيد الرسالة (أؤكد صحته)","Infer opening balance from SMS (I confirm it)"),modifier=Modifier.weight(1f));Checkbox(opening,{opening=it})}
   parsed?.fee?.let{Text(vm.t("عمولة منفصلة عند تأكيد المبلغ: ","Separate fee when amount confirmed: ")+it.format())}
   Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("تعلم التصنيف واعتماد هذا القالب","Learn category and approve this template"),modifier=Modifier.weight(1f));Checkbox(learn,{learn=it},enabled=parsed!=null)}
   TextButton(onClick={vm.ignoreBank(e,true);close()}){Text(vm.t("تجاهل وتعلّم النمط","Ignore and learn pattern"))}
- }},confirmButton={TextButton(onClick={vm.confirmBank(e,a,amount,income,title,category,learn);close()},enabled=!vm.hidden&&validAmount&&title.isNotBlank()&&!vm.busy){Text(vm.t("تأكيد الحركة","Confirm transaction"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
+ }},confirmButton={TextButton(onClick={vm.confirmBank(e,a,amount,income,title,category,learn,opening);close()},enabled=!vm.hidden&&validAmount&&title.isNotBlank()&&!vm.busy){Text(vm.t("تأكيد الحركة","Confirm transaction"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
 }

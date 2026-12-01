@@ -117,11 +117,11 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   refresh();if(failures>0)message=t("بعض الرسائل ما زالت محفوظة لإعادة المحاولة","Some encrypted messages remain for retry")
  }
  fun syncSms(){if(!locked&&!busy)perform{drainInboxInternal()}}
- fun confirmBank(e:BankEvent,account:Account,amount:String,income:Boolean,title:String,category:String,learn:Boolean){
+ fun confirmBank(e:BankEvent,account:Account,amount:String,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false){
   if(locked)return
   perform{
    val value=Money.parse(amount,Currency.valueOf(account.currency))
-   val posted=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirm(e,account,value,income,title,category,learn)}
+   val posted=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirm(e,account,value,income,title,category,learn,opening)}
    refresh();message=if(posted)t("تم تسجيل الحركة","Transaction posted")else t("مرجع مكرر — لم تسجل حركة","Duplicate reference — no transaction posted")
   }
  }

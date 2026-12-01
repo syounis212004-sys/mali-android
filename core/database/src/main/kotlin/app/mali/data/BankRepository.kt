@@ -14,15 +14,17 @@ class BankRepository(private val db:MaliDatabase){
  }
  suspend fun removeSender(id:String)=db.withTransaction{dao.removeSender(id)}
  suspend fun capture(e:BankEvent):Boolean=db.withTransaction{dao.insertSms(e)!=-1L}
- suspend fun confirm(id:String,entry:Entry,fee:Entry?,referenceKey:String?,template:BankTemplate?):Boolean=db.withTransaction{
+ suspend fun confirm(id:String,entry:Entry,fee:Entry?,referenceKey:String?,template:BankTemplate?,opening:Entry?=null,reportedBalance:Long?=null):Boolean=db.withTransaction{
   val e=dao.sms().single{it.id==id};if(e.status!="REVIEW")return@withTransaction false
   if(referenceKey!=null&&dao.sms().any{it.id!=id&&it.status=="POSTED"&&it.referenceKey==referenceKey}){
    dao.updateSms(e.copy(status="DUPLICATE",reason="reference",body=null));return@withTransaction false
   }
   require(entry.source==id)
+  if(opening!=null){require(dao.entries().none{it.accountId==entry.accountId||it.otherId==entry.accountId});check(ledger.post(opening))}
   check(ledger.post(entry))
   if(fee!=null){require(fee.source==id+":fee");check(ledger.post(fee))}
-  dao.updateSms(e.copy(status="POSTED",entryId=entry.id,referenceKey=referenceKey,reason=""))
+  val mismatch=reportedBalance!=null&&ledger.snapshot().let{s->s.balance(s.accounts.single{it.id==entry.accountId}).minor!=reportedBalance}
+  dao.updateSms(e.copy(status="POSTED",entryId=entry.id,referenceKey=referenceKey,reason=if(mismatch)"balance mismatch" else ""))
   if(template!=null)dao.putTemplate(template)
   true
  }
