@@ -5,24 +5,31 @@ import java.util.Locale
 sealed interface BankResult {
  data object Ignored:BankResult
  data class Review(val reason:String):BankResult
- data class Candidate(val amount:Money,val income:Boolean,val merchant:String,val suffix:String?,val reference:String?,val balance:Money?,val fee:Money?):BankResult
+ data class Candidate(val amount:Money,val income:Boolean,val merchant:String,val suffix:String?,val reference:String?,val balance:Money?,val fee:Money?,val transfer:Boolean=false,val refund:Boolean=false):BankResult
 }
 object BankParser {
  fun sender(value:String)=value.trim().uppercase(Locale.ROOT)
  fun normalize(body:String)=body.map{c->when(c){in '٠'..'٩'->'0'+(c-'٠');in '۰'..'۹'->'0'+(c-'۰');'٫'->'.';'٬'->',';else->c}}.joinToString("").replace(Regex("[\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]"),"").trim()
- private val sensitivePattern=Regex("(?i)\\bOTP\\b|verification\\s+code|one[ -]?time (?:password|code)|security code|رمز\\s*(?:التحقق|التأكيد|الدخول)|كلمة مرور|קוד\\s*(?:אימות|חד פעמי)|advertisement|special offer|إعلان|عرض ترويجي|פרסומת")
+ private val sensitivePattern=Regex("(?i)\\bOTP\\b|verification\\s+code|one[ -]?time (?:password|code)|security code|login code|confirmation code|do not share (?:this|your) code|رمزك|كود (?:التحقق|التأكيد|الدخول)|رمز\\s*(?:التحقق|التأكيد|الدخول)|كلمة مرور|קוד\\s*(?:אימות|חד פעמי)|advertisement|special offer|إعلان|عرض ترويجي|פרסומת")
  fun sensitive(body:String)=sensitivePattern.containsMatchIn(normalize(body))
- private val token="ILS|USD|JOD|₪|شيكل|دولار|دينار|ש[\"״]ח|\\$"
- private val number="[0-9][0-9,]*(?:\\.[0-9]+)?"
+ private val token="ILS|NIS|USD|JOD|₪|شيكل|دولار|دينار|ש[\"״]ח|\\$"
+ private val number="[+-]?[0-9][0-9,]*(?:\\.[0-9]+)?"
  private val moneyPattern=Regex("(?i)(?:($token)\\s*($number)|($number)\\s*($token))(?![A-Za-z0-9])")
  private val balanceLabel=Regex("(?i)(?:available balance|remaining balance|balance|الرصيد(?: المتاح| المتبقي)?|יתרה(?: זמינה)?)\\s*[:=]?\\s*$")
  private val feeLabel=Regex("(?i)(?:fee|fees|commission|رسوم|عمولة|עמלה)\\s*[:=]?\\s*$")
  private val credit=Regex("(?i)\\b(?:received|credited|deposit(?:ed)?)\\b|تم إيداع|تم استلام|إيداع|זיכוי")
  private val debit=Regex("(?i)\\b(?:purchase|paid|debited|debit)\\b|تم خصم|خصم|شراء|חיוב")
- private val exceptional=Regex("(?i)\\b(?:transfer|refund|reversal|reversed|pending|hold|declined|cancelled)\\b|تحويل|حوالة|استرداد|إلغاء|معلق|مرفوض|העברה|החזר|ביטול")
+ private val exceptional=Regex("(?i)\\b(?:reversal|reversed|pending|hold|declined|cancelled|failed|unsuccessful)\\b|إلغاء|معلق|مرفوض|فشل|ביטול")
+ private val transferMarker=Regex("(?i)\\btransfer\\b|تحويل|حوالة|העברה")
+ private val refundMarker=Regex("(?i)\\brefund(?:ed)?\\b|استرداد|استرجاع|החזר")
+ private val transferIn=Regex("(?i)\\b(?:transfer in|incoming transfer)\\b|حوالة واردة|تحويل وارد|העברה נכנסת")
+ private val transferOut=Regex("(?i)\\b(?:transfer out|outgoing transfer)\\b|حوالة صادرة|تحويل صادر|העברה יוצאת")
+ private val referenceRegex=Regex("(?i)(?:\\bref(?:erence)?\\b|مرجع|رقم العملية|אסמכתא)\\s*[:# ]+([A-Za-z0-9-]{3,60})")
+ fun eligible(body:String)=body.length in 1..4096&&!sensitive(body)&&normalize(body).let{moneyPattern.containsMatchIn(it)||credit.containsMatchIn(it)||debit.containsMatchIn(it)||transferMarker.containsMatchIn(it)||refundMarker.containsMatchIn(it)}
+
  private fun money(m:MatchResult):Money{
   val t=(m.groups[1]?.value?:m.groups[4]!!.value).uppercase(Locale.ROOT)
-  val c=when(t){"ILS","₪","شيكل","ש\"ח","ש״ח"->Currency.ILS;"USD","دولار","$"->Currency.USD;"JOD","دينار"->Currency.JOD;else->error("currency")}
+  val c=when(t){"ILS","NIS","₪","شيكل","ש\"ח","ש״ח"->Currency.ILS;"USD","دولار","$"->Currency.USD;"JOD","دينار"->Currency.JOD;else->error("currency")}
   return Money.parse(m.groups[2]?.value?:m.groups[3]!!.value,c)
  }
  fun parse(body:String):BankResult{
@@ -30,7 +37,9 @@ object BankParser {
   if(body.length !in 1..4096)return BankResult.Review("length")
   val t=normalize(body)
   if(exceptional.containsMatchIn(t))return BankResult.Review("transfer/refund/pending")
-  val incoming=credit.containsMatchIn(t);val outgoing=debit.containsMatchIn(t)
+  val transfer=transferMarker.containsMatchIn(t);val refund=refundMarker.containsMatchIn(t)
+  if(transfer&&refund)return BankResult.Review("direction")
+  val incoming=credit.containsMatchIn(t)||(transfer&&transferIn.containsMatchIn(t))||refund;val outgoing=debit.containsMatchIn(t)||(transfer&&transferOut.containsMatchIn(t))
   if(incoming==outgoing)return BankResult.Review("direction")
   val fields=mutableMapOf<String,Money>()
   for(m in moneyPattern.findAll(t)){
@@ -42,12 +51,13 @@ object BankParser {
   val amount=fields["amount"]?:return BankResult.Review("amount")
   if(amount.minor<=0||fields.values.any{it.currency!=amount.currency})return BankResult.Review("currency/amount")
   val suffix=Regex("(?i)(?:ending(?: in)?|last four|المنتهي(?:ة)?\\s*(?:بـ|ب)?|المُنتهية|מסתיים)\\s*[:#* ]*([0-9]{4})(?![0-9])").find(t)?.groupValues?.get(1)
-  val ref=Regex("(?i)(?:\\bref(?:erence)?\\b|مرجع|رقم العملية|אסמכתא)\\s*[:# ]+([A-Za-z0-9-]{3,60})").find(t)?.groupValues?.get(1)
+  val ref=referenceRegex.find(t)?.groupValues?.get(1)
   val merchant=Regex("(?i)(?:\\bat\\b|\\bfrom\\b|لدى|בית העסק)\\s+([^.;\\n]{1,100})").find(t)?.groupValues?.get(1)?.trim().orEmpty()
-  return BankResult.Candidate(amount,incoming,merchant,suffix,ref,fields["balance"],fields["fee"])
+  return BankResult.Candidate(amount,incoming,merchant,suffix,ref,fields["balance"],fields["fee"],transfer,refund)
  }
  private fun hash(s:String)=MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
  fun eventId(sender:String,date:Long,body:String)=hash(sender(sender)+"\u0000"+date+"\u0000"+body)
- fun template(sender:String,body:String)=SmsParser.ruleKey(sender,normalize(body))
+ fun template(sender:String,body:String)=SmsParser.ruleKey(sender,referenceRegex.replace(normalize(body),"ref:#"))
+ fun merchantKey(sender:String,merchant:String,currency:Currency)=hash("merchant\u0000"+sender(sender)+"\u0000"+normalize(merchant).lowercase(Locale.ROOT)+"\u0000"+currency.name)
  fun referenceId(sender:String,account:String,ref:String)=hash(sender(sender)+"\u0000"+account+"\u0000"+ref.uppercase(Locale.ROOT))
 }

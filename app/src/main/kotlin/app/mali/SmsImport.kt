@@ -25,7 +25,7 @@ object SmsImport{
    while(c.moveToNext()){
     val sender=c.getString(0)?:continue
     val body=c.getString(3)?:continue
-    if(body.length !in 1..4096||app.mali.sms.BankParser.sensitive(body))continue
+    if(!app.mali.sms.BankParser.eligible(body))continue
     if(result.size==5000){truncated=true;break}
     result.add(IncomingSms(sender,c.getLong(1).takeIf{it>0}?:c.getLong(2),body))
    }

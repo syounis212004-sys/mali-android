@@ -30,7 +30,7 @@ import java.math.BigDecimal
  var permissionTick by remember{mutableIntStateOf(0)}
  val read=remember(permissionTick){ctx.checkSelfPermission(Manifest.permission.READ_SMS)==PackageManager.PERMISSION_GRANTED}
  val receive=remember(permissionTick){ctx.checkSelfPermission(Manifest.permission.RECEIVE_SMS)==PackageManager.PERMISSION_GRANTED}
- val launcher=rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){result->permissionTick++;vm.setSmsEnabled(result.values.any{it}||ctx.checkSelfPermission(Manifest.permission.READ_SMS)==PackageManager.PERMISSION_GRANTED||ctx.checkSelfPermission(Manifest.permission.RECEIVE_SMS)==PackageManager.PERMISSION_GRANTED)}
+ val launcher=rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){result->permissionTick++;vm.updateSmsEnabled(result.values.any{it}||ctx.checkSelfPermission(Manifest.permission.READ_SMS)==PackageManager.PERMISSION_GRANTED||ctx.checkSelfPermission(Manifest.permission.RECEIVE_SMS)==PackageManager.PERMISSION_GRANTED)}
  var senderEditor by remember{mutableStateOf<BankSender?>(null)}
  var adding by remember{mutableStateOf(false)}
  var reviewing by remember{mutableStateOf<BankEvent?>(null)}
@@ -44,7 +44,7 @@ import java.math.BigDecimal
     Column(Modifier.fillMaxWidth().padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
      Row(verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Shield,null);Spacer(Modifier.width(10.dp));Text(vm.t("رسائلي البنكية","Bank messages"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)}
      Text(vm.t("لا يقرأ مالي رسائلك إلا بعد موافقتك. يستبعد المرسلين غير المعتمدين ورموز التحقق قبل الحفظ. يمكن انتحال اسم المرسل، لذا راجع الحركات.","Mali reads SMS only with your permission. Unapproved senders and verification codes are rejected before storage. Sender names may be spoofed; review transactions."))
-     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(vm.t("تفعيل قراءة الرسائل","Enable bank SMS"),modifier=Modifier.weight(1f));Switch(vm.smsEnabled,onCheckedChange={if(it)launcher.launch(arrayOf(Manifest.permission.READ_SMS,Manifest.permission.RECEIVE_SMS))else vm.setSmsEnabled(false)},enabled=!vm.busy,modifier=Modifier.testTag("smsOptIn"))}
+     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(vm.t("تفعيل قراءة الرسائل","Enable bank SMS"),modifier=Modifier.weight(1f));Switch(vm.smsEnabled,onCheckedChange={if(it)launcher.launch(arrayOf(Manifest.permission.READ_SMS,Manifest.permission.RECEIVE_SMS))else vm.updateSmsEnabled(false)},enabled=!vm.busy,modifier=Modifier.testTag("smsOptIn"))}
      Text(vm.t("الاستيراد: ","Import: ")+(if(read)vm.t("مسموح","allowed")else vm.t("غير مسموح","not allowed"))+" • "+vm.t("الاستقبال: ","Receive: ")+(if(receive)vm.t("مسموح","allowed")else vm.t("غير مسموح","not allowed")),style=MaterialTheme.typography.bodySmall)
      if(!read||!receive)OutlinedButton(onClick={launcher.launch(arrayOf(Manifest.permission.READ_SMS,Manifest.permission.RECEIVE_SMS))},enabled=!vm.busy){Text(vm.t("طلب الصلاحيات","Request permissions"))}
     }

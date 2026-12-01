@@ -33,7 +33,7 @@ import androidx.compose.ui.unit.dp
   Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("عرض إشعار عام على شاشة القفل دون تفاصيل","Generic notification on lock screen, no details"),modifier=Modifier.weight(1f));Switch(vm.publicNotices,{vm.setNotice("publicNotices",it)})}
   HorizontalDivider();Text(vm.t("سلة المحذوفات","Trash"),style=MaterialTheme.typography.titleMedium)
   OutlinedTextField(trash,{trash=it.filter(Char::isDigit).take(3)},label={Text(vm.t("مدة الاحتفاظ بالأيام","Retention in days"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
-  TextButton(onClick={trash.toIntOrNull()?.let(vm::setTrashDays)},enabled=trash.toIntOrNull() in 1..365&&!vm.busy){Text(vm.t("حفظ","Save"))}
+  TextButton(onClick={trash.toIntOrNull()?.let(vm::updateTrashDays)},enabled=trash.toIntOrNull() in 1..365&&!vm.busy){Text(vm.t("حفظ","Save"))}
   HorizontalDivider();OutlinedButton(onClick={action="ERASE"},modifier=Modifier.fillMaxWidth(),enabled=!vm.busy,colors=ButtonDefaults.outlinedButtonColors(contentColor=MaterialTheme.colorScheme.error)){Text(vm.t("مسح جميع بيانات مالي","Erase all Mali data"))}
   Text(vm.t("المسح لا يحذف النسخ الاحتياطية التي صدّرتها خارج التطبيق.","Erasing does not delete backups exported outside Mali."),style=MaterialTheme.typography.bodySmall)
  }

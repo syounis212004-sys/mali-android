@@ -64,7 +64,7 @@ class BankInbox(private val context:Context,private val namespace:String="bank-i
   try{val j=JSONObject(data.toString(Charsets.UTF_8));if(!j.getBoolean("enabled"))emptySet()else j.getJSONArray("senders").let{a->(0 until a.length()).map{a.getString(it)}.toSet()}}finally{data.fill(0)}
  }
  fun capture(s:IncomingSms):Boolean=synchronized(lock){
-  if(BankParser.sender(s.sender) !in allowed()||s.body.length !in 1..4096||s.date<0||BankParser.sensitive(s.body))return@synchronized false
+  if(BankParser.sender(s.sender) !in allowed()||s.date<0||!BankParser.eligible(s.body))return@synchronized false
   check(queue.listFiles().orEmpty().count{it.extension=="sms"}<10000){"Inbox full"}
   val publicKey=KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(decode(keys().getString("public"))))
   val secret=ByteArray(32).also(random::nextBytes)

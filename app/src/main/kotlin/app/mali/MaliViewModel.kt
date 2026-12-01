@@ -100,11 +100,11 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   recoveryReady=true
  }}
  fun dismissRecovery(){recoveryToken=null}
- fun setBiometricEnabled(enabled:Boolean){biometricEnabled=enabled}
+ fun updateBiometricEnabled(enabled:Boolean){biometricEnabled=enabled}
  fun securityMessage(ar:String,en:String){message=t(ar,en)}
  fun setLockDelay(seconds:Int){require(seconds in setOf(0,30,60,300));lockDelaySeconds=seconds;prefs.edit().putInt("lockDelay",seconds).apply()}
  fun setScreenshots(allowed:Boolean){screenshotsAllowed=allowed;prefs.edit().putBoolean("screenshots",allowed).apply()}
- fun setTrashDays(days:Int){if(!locked)perform{require(days in 1..365);trashDays=days;prefs.edit().putInt("trashDays",days).apply();withContext(Dispatchers.IO){LedgerExtras(checkNotNull(db)).purgeExpired(System.currentTimeMillis()-days.toLong()*86400000L)};refresh()}}
+ fun updateTrashDays(days:Int){if(!locked)perform{require(days in 1..365);trashDays=days;prefs.edit().putInt("trashDays",days).apply();withContext(Dispatchers.IO){LedgerExtras(checkNotNull(db)).purgeExpired(System.currentTimeMillis()-days.toLong()*86400000L)};refresh()}}
  fun setNotice(key:String,value:Boolean){
   when(key){"smsNotices"->smsNotices=value;"reviewNotices"->reviewNotices=value;"publicNotices"->publicNotices=value;"budgetNotices"->budgetNotices=value;"debtNotices"->debtNotices=value;else->return}
   prefs.edit().putBoolean(key,value).apply()
@@ -133,8 +133,8 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   inboxKey=null;availableSenders=emptyList();importPreview=null;db?.close();db=null;repo=null;configured=vault.configured()
  }
  private suspend fun refresh(){snapshot=withContext(Dispatchers.IO){checkNotNull(repo).snapshot()}}
- private suspend fun syncInboxConfig()=withContext(Dispatchers.IO){inbox.configure(smsEnabled,snapshot.senders.map{it.id}.toSet())}
- fun setSmsEnabled(enabled:Boolean){
+ private suspend fun syncInboxConfig()=withContext(Dispatchers.IO){inbox.configure(smsEnabled,snapshot.senders.map{BankParser.sender(it.address)}.toSet())}
+ fun updateSmsEnabled(enabled:Boolean){
   if(locked)return
   perform{smsEnabled=enabled;prefs.edit().putBoolean("smsEnabled",enabled).apply();syncInboxConfig();if(enabled)drainInboxInternal()}
  }
@@ -142,8 +142,8 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  fun saveSender(address:String,accountId:String?,suffix:String,auto:Boolean){
   if(locked)return
   perform{
-   val normalized=BankParser.sender(address);require(normalized.length in 1..100&&(suffix.isBlank()||suffix.matches(Regex("[0-9]{4}"))))
-   withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).sender(BankSender(normalized,address.trim(),accountId,suffix.ifBlank{null},auto))}
+   val normalized=BankParser.sender(address);require(normalized.length in 1..90&&(suffix.isBlank()||suffix.matches(Regex("[0-9]{4}"))))
+   withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).sender(BankSender(normalized+if(suffix.isBlank())"" else "#"+suffix,address.trim(),accountId,suffix.ifBlank{null},auto))}
    refresh();syncInboxConfig()
   }
  }

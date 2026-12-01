@@ -14,10 +14,16 @@ class BankRepository(private val db:MaliDatabase){
  }
  suspend fun removeSender(id:String)=db.withTransaction{dao.removeSender(id)}
  suspend fun capture(e:BankEvent):Boolean=db.withTransaction{dao.insertSms(e)!=-1L}
- suspend fun confirm(id:String,entry:Entry,fee:Entry?,referenceKey:String?,template:BankTemplate?,opening:Entry?=null,reportedBalance:Long?=null):Boolean=db.withTransaction{
+ suspend fun confirm(id:String,entry:Entry,fee:Entry?,referenceKey:String?,templates:List<BankTemplate>,opening:Entry?=null,reportedBalance:Long?=null):Boolean=db.withTransaction{
   val e=dao.sms().single{it.id==id};if(e.status!="REVIEW")return@withTransaction false
-  if(referenceKey!=null&&dao.sms().any{it.id!=id&&it.status=="POSTED"&&it.referenceKey==referenceKey}){
-   dao.updateSms(e.copy(status="DUPLICATE",reason="reference",body=null));return@withTransaction false
+  if(referenceKey!=null){
+   val old=dao.sms().firstOrNull{it.id!=id&&it.status=="POSTED"&&it.referenceKey==referenceKey}
+   if(old!=null){
+    val previous=dao.entries().firstOrNull{it.id==old.entryId}
+    val same=previous!=null&&previous.kind==entry.kind&&previous.minor==entry.minor&&previous.currency==entry.currency&&previous.accountId==entry.accountId
+    dao.updateSms(if(same)e.copy(status="DUPLICATE",reason="reference",body=null)else e.copy(reason="reference conflict"))
+    return@withTransaction false
+   }
   }
   require(entry.source==id)
   if(opening!=null){require(dao.entries().none{it.accountId==entry.accountId||it.otherId==entry.accountId});check(ledger.post(opening))}
@@ -25,8 +31,30 @@ class BankRepository(private val db:MaliDatabase){
   if(fee!=null){require(fee.source==id+":fee");check(ledger.post(fee))}
   val mismatch=reportedBalance!=null&&ledger.snapshot().let{s->s.balance(s.accounts.single{it.id==entry.accountId}).minor!=reportedBalance}
   dao.updateSms(e.copy(status="POSTED",entryId=entry.id,referenceKey=referenceKey,reason=if(mismatch)"balance mismatch" else ""))
-  if(template!=null)dao.putTemplate(template)
+  templates.forEach{dao.putTemplate(it)}
   true
+ }
+ suspend fun confirmTransfer(outId:String,inId:String,entries:List<Entry>,outReference:String,inReference:String,templates:List<BankTemplate>):Boolean=db.withTransaction{
+  require(outId!=inId&&entries.size in 1..3)
+  val events=dao.sms();val out=events.single{it.id==outId};val incoming=events.single{it.id==inId}
+  if(out.status!="REVIEW"||incoming.status!="REVIEW")return@withTransaction false
+  if(events.any{it.status=="POSTED"&&it.referenceKey in setOf(outReference,inReference)})return@withTransaction false
+  entries.forEach{check(ledger.post(it))}
+  val outEntry=entries.first();val inEntry=entries.firstOrNull{it.kind=="FX_IN"}?:outEntry
+  dao.updateSms(out.copy(status="POSTED",entryId=outEntry.id,referenceKey=outReference,reason=""))
+  dao.updateSms(incoming.copy(status="POSTED",entryId=inEntry.id,referenceKey=inReference,reason=""))
+  templates.forEach{dao.putTemplate(it)}
+  true
+ }
+ suspend fun confirmRefund(eventId:String,originalId:String,amount:Long,title:String,referenceKey:String?):Boolean=db.withTransaction{
+  val events=dao.sms();val event=events.single{it.id==eventId};if(event.status!="REVIEW")return@withTransaction false
+  if(referenceKey!=null&&events.any{it.status=="POSTED"&&it.referenceKey==referenceKey})return@withTransaction false
+  val s=ledger.snapshot();val original=s.activeEntries.single{it.id==originalId}
+  require(original.kind=="EXPENSE"&&original.groupId==null&&amount>0&&s.splits.none{it.entryId==original.id})
+  val previous=s.activeEntries.filter{it.kind=="REFUND"&&it.relatedId==original.id}.fold(java.math.BigInteger.ZERO){sum,x->sum+java.math.BigInteger.valueOf(x.minor)}
+  require(previous+java.math.BigInteger.valueOf(amount)<=java.math.BigInteger.valueOf(original.minor))
+  val entry=Entry(java.util.UUID.randomUUID().toString(),original.accountId,null,"REFUND",original.currency,amount,title.take(150),original.category,event.received,event.id,relatedId=original.id)
+  check(ledger.post(entry));dao.updateSms(event.copy(status="POSTED",entryId=entry.id,referenceKey=referenceKey,reason=""));true
  }
  suspend fun ignore(id:String,rule:IgnoreRule?)=db.withTransaction{
   val e=dao.sms().single{it.id==id};require(e.status=="REVIEW");dao.updateSms(e.copy(status="IGNORED",body=null))

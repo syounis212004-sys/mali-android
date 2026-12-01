@@ -54,9 +54,9 @@ class MainActivity:FragmentActivity(){
     raw=withContext(Dispatchers.IO){val chars=pin.toCharArray();try{Vault(this@MainActivity).unlock(chars)}finally{chars.fill('\u0000')}}
     val secret=checkNotNull(raw);val vault=BiometricVault(this@MainActivity);val cipher=vault.prepareEnrollment()
     bioPrompt=BiometricPrompt(this@MainActivity,ContextCompat.getMainExecutor(this@MainActivity),object:BiometricPrompt.AuthenticationCallback(){
-     override fun onAuthenticationError(errorCode:Int,errString:CharSequence){secret.fill(0);model.setBiometricEnabled(vault.configured())}
+     override fun onAuthenticationError(errorCode:Int,errString:CharSequence){secret.fill(0);model.updateBiometricEnabled(vault.configured())}
      override fun onAuthenticationSucceeded(result:BiometricPrompt.AuthenticationResult){
-      try{check(!model.locked);vault.finishEnrollment(checkNotNull(result.cryptoObject?.cipher),secret);model.setBiometricEnabled(true)}catch(_:Exception){model.securityMessage("تعذر تفعيل البصمة","Could not enroll biometrics")}finally{secret.fill(0)}
+      try{check(!model.locked);vault.finishEnrollment(checkNotNull(result.cryptoObject?.cipher),secret);model.updateBiometricEnabled(true)}catch(_:Exception){model.securityMessage("تعذر تفعيل البصمة","Could not enroll biometrics")}finally{secret.fill(0)}
      }
     })
     bioPrompt!!.authenticate(promptInfo(),BiometricPrompt.CryptoObject(cipher))
@@ -76,5 +76,5 @@ class MainActivity:FragmentActivity(){
    bioPrompt!!.authenticate(promptInfo(),BiometricPrompt.CryptoObject(cipher))
   }catch(_:Exception){model.securityMessage("تغيرت البصمة أو تعذر فتحها. استخدم الرمز.","Biometrics changed or unavailable. Use PIN.")}
  }
- fun disableBiometric(){runCatching{BiometricVault(this).disable()}.onSuccess{model.setBiometricEnabled(false)}}
+ fun disableBiometric(){runCatching{BiometricVault(this).disable()}.onSuccess{model.updateBiometricEnabled(false)}}
 }
