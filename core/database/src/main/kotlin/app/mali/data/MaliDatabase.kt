@@ -9,15 +9,16 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 @Entity(tableName="accounts")
 data class Account(@PrimaryKey val id:String,val name:String,val currency:String,val type:String)
 @Entity(tableName="entries",indices=[Index(value=["source"],unique=true),Index("accountId"),Index("date")])
-data class Entry(@PrimaryKey val id:String,val accountId:String,val otherId:String?,val kind:String,val currency:String,val minor:Long,val title:String,val category:String,val date:Long,val source:String?=null){
+data class Entry(@PrimaryKey val id:String,val accountId:String,val otherId:String?,val kind:String,val currency:String,val minor:Long,val title:String,val category:String,val date:Long,val source:String?=null,val groupId:String?=null,val relatedId:String?=null,val deletedAt:Long?=null,@ColumnInfo(defaultValue="\'\'") val notes:String=""){
  fun journal()=Journal.create(id,accountId,otherId,Kind.valueOf(kind),Money(Currency.valueOf(currency),minor))
 }
 @Entity(tableName="budgets")
 data class Budget(@PrimaryKey val id:String,val category:String,val currency:String,val minor:Long)
 @Entity(tableName="rules")
 data class IgnoreRule(@PrimaryKey val id:String,val label:String)
-data class Snapshot(val accounts:List<Account> = emptyList(),val entries:List<Entry> = emptyList(),val budgets:List<Budget> = emptyList(),val rules:List<IgnoreRule> = emptyList(),val senders:List<BankSender> = emptyList(),val sms:List<BankEvent> = emptyList(),val templates:List<BankTemplate> = emptyList()){
- fun balance(a:Account)=Ledger.balance(a.id,Currency.valueOf(a.currency),entries.map{it.journal()})
+data class Snapshot(val accounts:List<Account> = emptyList(),val entries:List<Entry> = emptyList(),val budgets:List<Budget> = emptyList(),val rules:List<IgnoreRule> = emptyList(),val senders:List<BankSender> = emptyList(),val sms:List<BankEvent> = emptyList(),val templates:List<BankTemplate> = emptyList(),val categories:List<FinanceCategory> = emptyList(),val rates:List<FxQuote> = emptyList(),val quick:List<QuickEntry> = emptyList(),val splits:List<ExpenseSplit> = emptyList(),val revisions:List<EntryRevision> = emptyList()){
+ val activeEntries get()=entries.filter{it.deletedAt==null}
+ fun balance(a:Account)=Ledger.balance(a.id,Currency.valueOf(a.currency),activeEntries.map{it.journal()})
 }
 @Dao
 interface MaliDao{
@@ -25,6 +26,25 @@ interface MaliDao{
  @Query("SELECT * FROM entries ORDER BY date DESC,id DESC") suspend fun entries():List<Entry>
  @Query("SELECT * FROM budgets ORDER BY category") suspend fun budgets():List<Budget>
  @Query("SELECT * FROM rules") suspend fun rules():List<IgnoreRule>
+ @Query("SELECT * FROM finance_categories ORDER BY name") suspend fun categories():List<FinanceCategory>
+ @Query("SELECT * FROM fx_quotes ORDER BY day DESC") suspend fun rates():List<FxQuote>
+ @Query("SELECT * FROM quick_entries ORDER BY name") suspend fun quick():List<QuickEntry>
+ @Query("SELECT * FROM expense_splits") suspend fun splits():List<ExpenseSplit>
+ @Query("SELECT * FROM entry_revisions ORDER BY date DESC") suspend fun revisions():List<EntryRevision>
+ @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun putCategory(v:FinanceCategory)
+ @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun putRate(v:FxQuote)
+ @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun putQuick(v:QuickEntry)
+ @Insert suspend fun insertSplit(v:ExpenseSplit)
+ @Insert suspend fun insertRevision(v:EntryRevision)
+ @Update suspend fun updateEntry(e:Entry)
+ @Query("DELETE FROM entries WHERE id=:id") suspend fun deleteEntry(id:String)
+ @Query("DELETE FROM expense_splits WHERE entryId=:id") suspend fun clearEntrySplits(id:String)
+ @Query("DELETE FROM entry_revisions WHERE entryId=:id") suspend fun clearEntryRevisions(id:String)
+ @Query("DELETE FROM finance_categories") suspend fun clearCategories()
+ @Query("DELETE FROM fx_quotes") suspend fun clearRates()
+ @Query("DELETE FROM quick_entries") suspend fun clearQuick()
+ @Query("DELETE FROM expense_splits") suspend fun clearSplits()
+ @Query("DELETE FROM entry_revisions") suspend fun clearRevisions()
  @Query("SELECT * FROM bank_senders ORDER BY id") suspend fun senders():List<BankSender>
  @Query("SELECT * FROM bank_events ORDER BY received DESC") suspend fun sms():List<BankEvent>
  @Query("SELECT * FROM bank_templates") suspend fun templates():List<BankTemplate>
@@ -49,12 +69,23 @@ interface MaliDao{
  @Query("DELETE FROM budgets") suspend fun clearBudgets()
  @Query("DELETE FROM rules") suspend fun clearRules()
 }
-@Database(entities=[Account::class,Entry::class,Budget::class,IgnoreRule::class,BankSender::class,BankEvent::class,BankTemplate::class],version=2,exportSchema=true)
+@Database(entities=[Account::class,Entry::class,Budget::class,IgnoreRule::class,BankSender::class,BankEvent::class,BankTemplate::class,FinanceCategory::class,FxQuote::class,QuickEntry::class,ExpenseSplit::class,EntryRevision::class],version=2,exportSchema=true)
 abstract class MaliDatabase:RoomDatabase(){
  abstract fun dao():MaliDao
  companion object{
   val MIGRATION_1_2=object:Migration(1,2){
    override fun migrate(db:SupportSQLiteDatabase){
+    db.execSQL("ALTER TABLE entries ADD COLUMN groupId TEXT")
+    db.execSQL("ALTER TABLE entries ADD COLUMN relatedId TEXT")
+    db.execSQL("ALTER TABLE entries ADD COLUMN deletedAt INTEGER")
+    db.execSQL("ALTER TABLE entries ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
+    db.execSQL("CREATE TABLE IF NOT EXISTS finance_categories (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, parentId TEXT)")
+    db.execSQL("CREATE TABLE IF NOT EXISTS fx_quotes (id TEXT NOT NULL PRIMARY KEY, base TEXT NOT NULL, counter TEXT NOT NULL, day TEXT NOT NULL, rate TEXT NOT NULL)")
+    db.execSQL("CREATE TABLE IF NOT EXISTS quick_entries (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, accountId TEXT NOT NULL, kind TEXT NOT NULL, minor INTEGER NOT NULL, category TEXT NOT NULL)")
+    db.execSQL("CREATE TABLE IF NOT EXISTS expense_splits (id TEXT NOT NULL PRIMARY KEY, entryId TEXT NOT NULL, category TEXT NOT NULL, minor INTEGER NOT NULL)")
+    db.execSQL("CREATE INDEX IF NOT EXISTS index_expense_splits_entryId ON expense_splits(entryId)")
+    db.execSQL("CREATE TABLE IF NOT EXISTS entry_revisions (id TEXT NOT NULL PRIMARY KEY, entryId TEXT NOT NULL, previous TEXT NOT NULL, date INTEGER NOT NULL, action TEXT NOT NULL)")
+    db.execSQL("CREATE INDEX IF NOT EXISTS index_entry_revisions_entryId ON entry_revisions(entryId)")
     db.execSQL("CREATE TABLE IF NOT EXISTS bank_senders (id TEXT NOT NULL PRIMARY KEY, address TEXT NOT NULL, accountId TEXT, suffix TEXT, auto INTEGER NOT NULL)")
     db.execSQL("CREATE TABLE IF NOT EXISTS bank_events (id TEXT NOT NULL PRIMARY KEY, sender TEXT NOT NULL, body TEXT, received INTEGER NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL, entryId TEXT, referenceKey TEXT)")
     db.execSQL("CREATE INDEX IF NOT EXISTS index_bank_events_received ON bank_events(received)")
@@ -70,10 +101,11 @@ abstract class MaliDatabase:RoomDatabase(){
 }
 class JournalRepository(private val db:MaliDatabase){
  private val dao=db.dao()
- private suspend fun read()=Snapshot(dao.accounts(),dao.entries(),dao.budgets(),dao.rules(),dao.senders(),dao.sms(),dao.templates())
+ private suspend fun read()=Snapshot(dao.accounts(),dao.entries(),dao.budgets(),dao.rules(),dao.senders(),dao.sms(),dao.templates(),dao.categories(),dao.rates(),dao.quick(),dao.splits(),dao.revisions())
  suspend fun snapshot()=db.withTransaction{read()}
  suspend fun addAccount(a:Account,opening:Entry?)=db.withTransaction{
   require(a.id.isNotBlank()&&!a.id.startsWith("@")&&a.name.isNotBlank()&&a.name.length<=100);Currency.valueOf(a.currency)
+  val s=read();validateTotals(s.accounts+a,s.entries+listOfNotNull(opening))
   dao.insertAccount(a)
   if(opening!=null){require(opening.accountId==a.id&&opening.currency==a.currency&&opening.kind==Kind.OPENING.name);opening.journal();dao.insertEntry(opening)}
  }
@@ -95,12 +127,12 @@ class JournalRepository(private val db:MaliDatabase){
    b.forEach{item->val previous=map[id(item)];require(previous==null||previous==item){"Backup conflict"};map[id(item)]=item}
    return map.values.toList()
   }
-  replace(Snapshot(combine(old.accounts,s.accounts){it.id},combine(old.entries,s.entries){it.id},combine(old.budgets,s.budgets){it.id},combine(old.rules,s.rules){it.id},combine(old.senders,s.senders){it.id},combine(old.sms,s.sms){it.id},combine(old.templates,s.templates){it.id}))
+  replace(Snapshot(combine(old.accounts,s.accounts){it.id},combine(old.entries,s.entries){it.id},combine(old.budgets,s.budgets){it.id},combine(old.rules,s.rules){it.id},combine(old.senders,s.senders){it.id},combine(old.sms,s.sms){it.id},combine(old.templates,s.templates){it.id},combine(old.categories,s.categories){it.id},combine(old.rates,s.rates){it.id},combine(old.quick,s.quick){it.id},combine(old.splits,s.splits){it.id},combine(old.revisions,s.revisions){it.id}))
  }
  suspend fun replace(s:Snapshot)=db.withTransaction{
   validateSnapshot(s)
-  dao.clearEntries();dao.clearAccounts();dao.clearBudgets();dao.clearRules();dao.clearSenders();dao.clearSms();dao.clearTemplates()
-  s.accounts.forEach{dao.insertAccount(it)};s.entries.forEach{dao.insertEntry(it)};s.budgets.forEach{dao.putBudget(it)};s.rules.forEach{dao.putRule(it)};s.senders.forEach{dao.putSender(it)};s.sms.forEach{check(dao.insertSms(it)!=-1L)};s.templates.forEach{dao.putTemplate(it)}
+  dao.clearEntries();dao.clearAccounts();dao.clearBudgets();dao.clearRules();dao.clearSenders();dao.clearSms();dao.clearTemplates();dao.clearCategories();dao.clearRates();dao.clearQuick();dao.clearSplits();dao.clearRevisions()
+  s.accounts.forEach{dao.insertAccount(it)};s.entries.forEach{dao.insertEntry(it)};s.budgets.forEach{dao.putBudget(it)};s.rules.forEach{dao.putRule(it)};s.senders.forEach{dao.putSender(it)};s.sms.forEach{check(dao.insertSms(it)!=-1L)};s.templates.forEach{dao.putTemplate(it)};s.categories.forEach{dao.putCategory(it)};s.rates.forEach{dao.putRate(it)};s.quick.forEach{dao.putQuick(it)};s.splits.forEach{dao.insertSplit(it)};s.revisions.forEach{dao.insertRevision(it)}
  }
  companion object{
   fun validateEntry(e:Entry,accounts:List<Account>){
@@ -111,7 +143,7 @@ class JournalRepository(private val db:MaliDatabase){
   }
   fun validateBudget(b:Budget){require(b.minor>0&&b.category.length in 1..100);Currency.valueOf(b.currency)}
   fun validateTotals(accounts:List<Account>,entries:List<Entry>){
-   val js=entries.map{it.journal()}
+   val js=entries.filter{it.deletedAt==null}.map{it.journal()}
    accounts.forEach{Ledger.balance(it.id,Currency.valueOf(it.currency),js)}
    Currency.entries.forEach{c->listOf(Kind.INCOME,Kind.EXPENSE).forEach{Ledger.total(it,c,js)}}
    Currency.entries.forEach{c->accounts.filter{it.currency==c.name}.fold(Money(c,0)){sum,a->sum+Ledger.balance(a.id,c,js)}}
@@ -126,6 +158,7 @@ class JournalRepository(private val db:MaliDatabase){
    s.senders.forEach{require(it.id.length in 1..100&&it.address.length in 1..100&&(it.accountId==null||s.accounts.any{a->a.id==it.accountId}))}
    s.sms.forEach{require(it.id.matches(Regex("[a-f0-9]{64}"))&&it.sender.length in 1..100&&it.received>=0&&(it.body?.length?:0)<=4096&&it.status in setOf("REVIEW","POSTED","IGNORED","DUPLICATE")&&(it.entryId==null||s.entries.any{e->e.id==it.entryId}))}
    s.templates.forEach{require(it.id.matches(Regex("[a-f0-9]{64}"))&&it.category.length<=100&&it.sender.length in 1..100)}
+   LedgerExtras.validate(s)
    validateTotals(s.accounts,s.entries)
   }
  }

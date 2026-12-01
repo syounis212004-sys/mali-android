@@ -123,8 +123,8 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK}
   if(s.accounts.isEmpty())item{Empty(vm.t("أضف حسابك الأول","Add your first account"),vm.t("ابدأ برصيدك الحالي دون أي اتصال بنكي.","Start with your current balance. No bank connection."))}
   items(s.accounts.take(4),key={it.id}){AccountRow(vm,it)}
   item{SectionTitle(vm.t("آخر الحركات","Recent activity"),vm.t("عرض الكل","View all"),moves)}
-  if(s.entries.isEmpty())item{Empty(vm.t("لا توجد حركات","No transactions yet"),vm.t("سجل دخلك ومصروفاتك محليًا.","Record income and expenses locally."))}
-  items(s.entries.take(5),key={it.id}){EntryRow(vm,it)}
+  if(s.activeEntries.isEmpty())item{Empty(vm.t("لا توجد حركات","No transactions yet"),vm.t("سجل دخلك ومصروفاتك محليًا.","Record income and expenses locally."))}
+  items(s.activeEntries.take(5),key={it.id}){EntryRow(vm,it)}
   item{Surface(shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceVariant){Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Shield,null);Spacer(Modifier.width(12.dp));Text(vm.t("خزنة محلية مشفرة • لا إنترنت","Encrypted local vault • no Internet"),style=MaterialTheme.typography.bodyMedium)}}}
  }
 }
@@ -146,9 +146,9 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
  }
 }
 @Composable private fun EntryRow(vm:MaliViewModel,e:Entry){
- val income=e.kind==Kind.INCOME.name
- val out=e.kind==Kind.EXPENSE.name
- val kind=when(e.kind){"INCOME"->vm.t("دخل","Income");"EXPENSE"->vm.t("مصروف","Expense");"TRANSFER"->vm.t("تحويل","Transfer");else->vm.t("افتتاحي","Opening")}
+ val income=e.kind in listOf(Kind.INCOME.name,Kind.REFUND.name,Kind.FX_IN.name)
+ val out=e.kind in listOf(Kind.EXPENSE.name,Kind.FX_OUT.name)
+ val kind=when(e.kind){"INCOME"->vm.t("دخل","Income");"EXPENSE"->vm.t("مصروف","Expense");"TRANSFER","FX_OUT","FX_IN"->vm.t("تحويل","Transfer");"REFUND"->vm.t("استرداد","Refund");else->vm.t("افتتاحي","Opening")}
  val d=Instant.ofEpochMilli(e.date).atZone(ZoneId.systemDefault()).toLocalDate().toString()
  Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
   Surface(shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surfaceVariant){Icon(if(income)Icons.Default.SouthWest else if(out)Icons.Default.NorthEast else Icons.Default.SwapHoriz,null,Modifier.padding(12.dp).size(22.dp))}
@@ -160,7 +160,7 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
 @Composable private fun ActivityList(vm:MaliViewModel){
  var search by rememberSaveable{mutableStateOf("")}
  var filter by rememberSaveable{mutableStateOf("ALL")}
- val entries=vm.snapshot.entries.filter{(filter=="ALL"||it.kind==filter)&&(search.isBlank()||it.title.contains(search,true)||it.category.contains(search,true))}
+ val entries=vm.snapshot.activeEntries.filter{(filter=="ALL"||it.kind==filter)&&(search.isBlank()||it.title.contains(search,true)||it.category.contains(search,true))}
  LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,12.dp,18.dp,96.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
   item{OutlinedTextField(search,{search=it},modifier=Modifier.fillMaxWidth(),label={Text(vm.t("بحث","Search"))},singleLine=true,leadingIcon={Icon(Icons.Default.Search,null)})}
   item{Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("ALL" to vm.t("الكل","All"),"INCOME" to vm.t("دخل","Income"),"EXPENSE" to vm.t("مصروف","Expense"),"TRANSFER" to vm.t("تحويل","Transfer")).forEach{(v,l)->FilterChip(selected=filter==v,onClick={filter=v},label={Text(l)})}}}

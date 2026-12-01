@@ -156,9 +156,18 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    withContext(Dispatchers.IO){checkNotNull(repo).budget(b)};refresh()
   }
  }
- fun monthEntries()=snapshot.entries.filter{Instant.ofEpochMilli(it.date).atZone(ZoneId.systemDefault()).toLocalDate().let{YearMonth.from(it)==YearMonth.now()}}
+ fun monthEntries()=snapshot.activeEntries.filter{Instant.ofEpochMilli(it.date).atZone(ZoneId.systemDefault()).toLocalDate().let{YearMonth.from(it)==YearMonth.now()}}
  fun monthlyTotal(kind:Kind,c:Currency)=app.mali.ledger.Ledger.total(kind,c,monthEntries().map{it.journal()})
- fun budgetSpent(b:Budget)=app.mali.ledger.Ledger.total(Kind.EXPENSE,Currency.valueOf(b.currency),monthEntries().filter{b.category=="*"||it.category==b.category}.map{it.journal()})
+ fun budgetSpent(b:Budget):Money{
+  val c=Currency.valueOf(b.currency)
+  if(b.category=="*")return app.mali.ledger.Ledger.total(Kind.EXPENSE,c,monthEntries().map{it.journal()})
+  return monthEntries().filter{it.currency==b.currency&&it.kind in listOf("EXPENSE","REFUND")}.fold(Money(c,0)){sum,e->
+   val parts=snapshot.splits.filter{it.entryId==e.id}
+   val minor=if(parts.isNotEmpty())parts.filter{it.category==b.category}.fold(0L){a,p->Math.addExact(a,p.minor)}else if(e.category==b.category)e.minor else 0L
+   sum+Money(c,if(e.kind=="REFUND")-minor else minor)
+  }
+ }
+ fun advanced(action:suspend (LedgerExtras)->Unit){if(!locked)perform{withContext(Dispatchers.IO){action(LedgerExtras(checkNotNull(db)))};refresh()}}
  fun parseDemo(sender:String,allowed:String,body:String){
   if(locked)return
   labSender=sender;labBody=body
