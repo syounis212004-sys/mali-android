@@ -30,7 +30,7 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB}
+private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK}
 @Composable fun MaliApp(vm:MaliViewModel,documentActive:(Boolean)->Unit){
  MaliTheme(vm.theme,vm.palette){
   CompositionLocalProvider(LocalLayoutDirection provides if(vm.arabic)LayoutDirection.Rtl else LayoutDirection.Ltr){
@@ -54,7 +54,7 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB}
   Button(onClick={vm.unlock(pin,confirm);pin="";confirm=""},enabled=pin.length>=6&&!vm.busy,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("unlock")){Text(vm.t(if(vm.configured)"فتح" else "إنشاء خزنة",if(vm.configured)"Unlock" else "Create vault"))}
   if(vm.busy)CircularProgressIndicator(Modifier.padding(12.dp))
   if(vm.message.isNotEmpty())Text(vm.message,color=MaterialTheme.colorScheme.error)
-  Text(vm.t("نسخة تجريبية 1.0.0 • لا صلاحية إنترنت","1.0.0 preview • no Internet permission"),style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(top=18.dp))
+  Text(vm.t("نسخة تجريبية 1.1.0 • لا صلاحية إنترنت","1.1.0 preview • no Internet permission"),style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(top=18.dp))
  }
 }
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,16 +62,16 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB}
  var page by rememberSaveable{mutableStateOf(Page.HOME)}
  var dialog by remember{mutableStateOf("")}
  val items=listOf(Page.HOME to Icons.Default.Home,Page.ACCOUNTS to Icons.Default.AccountBalanceWallet,Page.MOVES to Icons.Default.ReceiptLong,Page.BUDGET to Icons.Default.PieChart,Page.MORE to Icons.Default.MoreHoriz)
- fun label(p:Page)=when(p){Page.HOME->vm.t("الرئيسية","Home");Page.ACCOUNTS->vm.t("الحسابات","Accounts");Page.MOVES->vm.t("الحركات","Activity");Page.BUDGET->vm.t("الميزانية","Budget");Page.MORE->vm.t("المزيد","More");Page.LAB->vm.t("مختبر الرسائل","SMS lab")}
+ fun label(p:Page)=when(p){Page.HOME->vm.t("الرئيسية","Home");Page.ACCOUNTS->vm.t("الحسابات","Accounts");Page.MOVES->vm.t("الحركات","Activity");Page.BUDGET->vm.t("الميزانية","Budget");Page.MORE->vm.t("المزيد","More");Page.LAB->vm.t("مختبر الرسائل","SMS lab");Page.BANK->vm.t("الرسائل البنكية","Bank SMS")}
  val snack=remember{SnackbarHostState()}
  LaunchedEffect(vm.message){if(vm.message.isNotBlank()){snack.showSnackbar(vm.message);vm.clearMessage()}}
  Scaffold(containerColor=MaterialTheme.colorScheme.background,snackbarHost={SnackbarHost(snack)},
   topBar={TopAppBar(title={Column{Text(if(page==Page.HOME)vm.t("مالي","MALI")else label(page),fontWeight=FontWeight.Bold);if(page==Page.HOME)Text(vm.t("دفترك المالي الخاص","Your private ledger"),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}},actions={
-   if(page==Page.LAB)IconButton(onClick={page=Page.MORE}){Icon(Icons.Default.Close,vm.t("رجوع","Back"))}
+   if(page==Page.LAB||page==Page.BANK)IconButton(onClick={page=Page.MORE}){Icon(Icons.Default.Close,vm.t("رجوع","Back"))}
    IconButton(onClick={vm.toggleHidden()},modifier=Modifier.testTag("eye")){Icon(if(vm.hidden)Icons.Default.VisibilityOff else Icons.Default.Visibility,vm.t(if(vm.hidden)"إظهار المبالغ" else "إخفاء المبالغ",if(vm.hidden)"Show amounts" else "Hide amounts"))}
    IconButton(onClick={vm.lock()}){Icon(Icons.Default.Lock,vm.t("قفل","Lock"))}
   })},
-  bottomBar={NavigationBar{items.forEach{(p,icon)->NavigationBarItem(selected=page==p||(page==Page.LAB&&p==Page.MORE),onClick={page=p},icon={Icon(icon,null)},label={Text(label(p),maxLines=1)})}}},
+  bottomBar={NavigationBar{items.forEach{(p,icon)->NavigationBarItem(selected=page==p||((page==Page.LAB||page==Page.BANK)&&p==Page.MORE),onClick={page=p},icon={Icon(icon,null)},label={Text(label(p),maxLines=1)})}}},
   floatingActionButton={if(page in listOf(Page.HOME,Page.MOVES,Page.ACCOUNTS,Page.BUDGET))ExtendedFloatingActionButton(onClick={dialog=when(page){Page.ACCOUNTS->"account";Page.BUDGET->"budget";else->if(vm.snapshot.accounts.isEmpty())"account" else "entry"}},icon={Icon(Icons.Default.Add,null)},text={Text(when(page){Page.ACCOUNTS->vm.t("حساب","Account");Page.BUDGET->vm.t("ميزانية","Budget");else->vm.t("إضافة","Add")})})}
  ){padding->
   Box(Modifier.fillMaxSize().padding(padding)){
@@ -81,7 +81,8 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB}
      Page.ACCOUNTS->AccountList(vm)
      Page.MOVES->ActivityList(vm)
      Page.BUDGET->BudgetList(vm)
-     Page.MORE->Settings(vm,{page=Page.LAB},documentActive)
+     Page.MORE->Settings(vm,{page=Page.LAB},{page=Page.BANK},documentActive)
+     Page.BANK->BankScreen(vm)
      Page.LAB->SmsLab(vm)
     }
    }
@@ -226,11 +227,13 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
   OutlinedTextField(value,{value=it.take(40)},label={Text(vm.t("الحد الشهري","Monthly limit"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true)
  }},confirmButton={TextButton(onClick={vm.addBudget(category.ifBlank{"*"},Currency.valueOf(currency),value);close()},enabled=value.isNotBlank()&&!vm.busy){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
 }
-@Composable private fun Settings(vm:MaliViewModel,lab:()->Unit,documentActive:(Boolean)->Unit){
+@Composable private fun Settings(vm:MaliViewModel,lab:()->Unit,bank:()->Unit,documentActive:(Boolean)->Unit){
  var pass by remember{mutableStateOf("")};var action by remember{mutableStateOf("")}
  val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->documentActive(false);if(uri!=null)vm.export(uri,pass);pass="";action=""}
  val import=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->documentActive(false);if(uri!=null)vm.import(uri,pass);pass="";action=""}
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+  SectionTitle(vm.t("الرسائل البنكية","Bank SMS"))
+  Button(onClick=bank,modifier=Modifier.fillMaxWidth().testTag("bankSms")){Icon(Icons.Default.Message,null);Spacer(Modifier.width(8.dp));Text(vm.t("إدارة الرسائل والمراجعات","Bank messages and review"))}
   SectionTitle(vm.t("التجربة","Explore"))
   FilledTonalButton(onClick=lab,modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Message,null);Spacer(Modifier.width(8.dp));Text(vm.t("مختبر الرسائل التجريبية","Synthetic SMS lab"))}
   Text(vm.t("المظهر","Appearance"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
@@ -242,9 +245,9 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
   Button(onClick={action="export"},modifier=Modifier.fillMaxWidth(),enabled=!vm.busy){Text(vm.t("تصدير نسخة مشفرة","Export encrypted backup"))}
   OutlinedButton(onClick={action="import"},modifier=Modifier.fillMaxWidth(),enabled=!vm.busy){Text(vm.t("استعادة نسخة","Restore backup"))}
   HorizontalDivider();Text(vm.t("الخصوصية","Privacy"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
-  Text(vm.t("لقطات الشاشة معطلة. قفل عند مغادرة التطبيق. لا يوجد إذن إنترنت أو SMS في هذه النسخة.","Screenshots disabled. Locks on exit. No Internet or SMS permission in this preview."))
+  Text(vm.t("لقطات الشاشة معطلة. قفل عند مغادرة التطبيق. لا يوجد إذن إنترنت. قراءة الرسائل اختيارية.","Screenshots disabled. Locks on exit. No Internet permission. SMS is opt-in."))
   OutlinedButton(onClick={vm.lock()},modifier=Modifier.fillMaxWidth()){Text(vm.t("قفل الخزنة الآن","Lock vault now"))}
-  Text("MALI 1.0.0 • Preview",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+  Text("MALI 1.1.0 • Preview",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
  }
  if(action.isNotBlank())AlertDialog(onDismissRequest={action="";pass=""},title={Text(vm.t("كلمة مرور النسخة","Backup password"))},text={OutlinedTextField(pass,{pass=it.take(128)},label={Text(vm.t("6 أحرف على الأقل","At least 6 characters"))},visualTransformation=PasswordVisualTransformation(),singleLine=true)},confirmButton={TextButton(onClick={val selected=action;action="";documentActive(true);if(selected=="export")export.launch("Mali-backup.mali")else import.launch(arrayOf("application/octet-stream","*/*"))},enabled=pass.length>=6){Text(vm.t("متابعة","Continue"))}},dismissButton={TextButton(onClick={action="";pass=""}){Text(vm.t("إلغاء","Cancel"))}})
 }

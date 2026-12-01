@@ -1,0 +1,147 @@
+package app.mali
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import app.mali.data.*
+import app.mali.money.*
+import app.mali.sms.*
+import java.time.*
+import java.math.BigDecimal
+@Composable fun BankScreen(vm:MaliViewModel){
+ val ctx=LocalContext.current
+ var permissionTick by remember{mutableIntStateOf(0)}
+ val read=remember(permissionTick){ctx.checkSelfPermission(Manifest.permission.READ_SMS)==PackageManager.PERMISSION_GRANTED}
+ val receive=remember(permissionTick){ctx.checkSelfPermission(Manifest.permission.RECEIVE_SMS)==PackageManager.PERMISSION_GRANTED}
+ val launcher=rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){result->permissionTick++;vm.setSmsEnabled(result.values.any{it}||ctx.checkSelfPermission(Manifest.permission.READ_SMS)==PackageManager.PERMISSION_GRANTED||ctx.checkSelfPermission(Manifest.permission.RECEIVE_SMS)==PackageManager.PERMISSION_GRANTED)}
+ var senderEditor by remember{mutableStateOf<BankSender?>(null)}
+ var adding by remember{mutableStateOf(false)}
+ var reviewing by remember{mutableStateOf<BankEvent?>(null)}
+ var date by remember{mutableStateOf(LocalDate.now().minusMonths(1).toString())}
+ var history by remember{mutableStateOf(false)}
+ var retention by remember{mutableStateOf(vm.retentionDays.toString())}
+ val reviews=vm.snapshot.sms.filter{it.status=="REVIEW"}
+ LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,12.dp,18.dp,32.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+  item{
+   Surface(shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.primaryContainer){
+    Column(Modifier.fillMaxWidth().padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+     Row(verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Shield,null);Spacer(Modifier.width(10.dp));Text(vm.t("رسائلي البنكية","Bank messages"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)}
+     Text(vm.t("لا يقرأ مالي رسائلك إلا بعد موافقتك. يستبعد المرسلين غير المعتمدين ورموز التحقق قبل الحفظ. يمكن انتحال اسم المرسل، لذا راجع الحركات.","Mali reads SMS only with your permission. Unapproved senders and verification codes are rejected before storage. Sender names may be spoofed; review transactions."))
+     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(vm.t("تفعيل قراءة الرسائل","Enable bank SMS"),modifier=Modifier.weight(1f));Switch(vm.smsEnabled,onCheckedChange={if(it)launcher.launch(arrayOf(Manifest.permission.READ_SMS,Manifest.permission.RECEIVE_SMS))else vm.setSmsEnabled(false)},enabled=!vm.busy,modifier=Modifier.testTag("smsOptIn"))}
+     Text(vm.t("الاستيراد: ","Import: ")+(if(read)vm.t("مسموح","allowed")else vm.t("غير مسموح","not allowed"))+" • "+vm.t("الاستقبال: ","Receive: ")+(if(receive)vm.t("مسموح","allowed")else vm.t("غير مسموح","not allowed")),style=MaterialTheme.typography.bodySmall)
+     if(!read||!receive)OutlinedButton(onClick={launcher.launch(arrayOf(Manifest.permission.READ_SMS,Manifest.permission.RECEIVE_SMS))},enabled=!vm.busy){Text(vm.t("طلب الصلاحيات","Request permissions"))}
+    }
+   }
+  }
+  item{Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("المرسلون المعتمدون","Approved senders"),style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f));IconButton(onClick={senderEditor=null;adding=true}){Icon(Icons.Default.Add,vm.t("إضافة مرسل","Add sender"))}}}
+  if(vm.snapshot.senders.isEmpty())item{Text(vm.t("أضف اسم المرسل كما يظهر في الرسالة تمامًا.","Add the sender exactly as shown in the message."),color=MaterialTheme.colorScheme.onSurfaceVariant)}
+  items(vm.snapshot.senders,key={it.id}){s->
+   Surface(shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surface){Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically){
+    Icon(Icons.Default.AccountBalance,null);Spacer(Modifier.width(12.dp))
+    Column(Modifier.weight(1f)){Text(s.address,fontWeight=FontWeight.SemiBold);Text(vm.snapshot.accounts.firstOrNull{it.id==s.accountId}?.name?:vm.t("حساب غير مربوط","No linked account"),style=MaterialTheme.typography.bodySmall);Text(if(s.auto)vm.t("تسجيل مشروط بالقالب المعتمد","Approved templates only")else vm.t("مراجعة يدوية","Manual review"),style=MaterialTheme.typography.labelSmall)}
+    IconButton(onClick={senderEditor=s;adding=true}){Icon(Icons.Default.Edit,vm.t("تعديل","Edit"))}
+    IconButton(onClick={vm.removeSender(s)},enabled=!vm.busy){Icon(Icons.Default.Delete,vm.t("إزالة","Remove"))}
+   }}
+  }
+  item{OutlinedButton(onClick={vm.loadSenders()},enabled=read&&vm.smsEnabled&&!vm.busy,modifier=Modifier.fillMaxWidth()){Text(vm.t("اختيار من أسماء مرسلي الهاتف","Choose from phone senders"))}}
+  if(vm.availableSenders.isNotEmpty())item{Column{Text(vm.t("الأسماء فقط، دون نص الرسائل","Sender names only, no message bodies"));vm.availableSenders.take(30).forEach{s->TextButton(onClick={senderEditor=BankSender(BankParser.sender(s),s,null,null);adding=true}){Text(s)}};if(vm.availableSenders.size>30)Text(vm.t("أدخل الاسم يدويًا إن لم يظهر هنا","Enter the sender manually if not listed"))}}
+  item{HorizontalDivider();Text(vm.t("استيراد الرسائل القديمة","Import older messages"),style=MaterialTheme.typography.titleMedium)}
+  item{
+   OutlinedTextField(date,{date=it.take(10)},label={Text(vm.t("من تاريخ YYYY-MM-DD","From YYYY-MM-DD"))},modifier=Modifier.fillMaxWidth(),singleLine=true)
+   Button(onClick={vm.previewImport(date)},enabled=read&&vm.smsEnabled&&vm.snapshot.senders.isNotEmpty()&&!vm.busy,modifier=Modifier.fillMaxWidth().padding(top=6.dp)){Text(vm.t("معاينة الاستيراد","Preview import"))}
+   OutlinedButton(onClick={vm.syncSms()},enabled=vm.smsEnabled&&!vm.busy,modifier=Modifier.fillMaxWidth()){Text(vm.t("معالجة الوارد المشفر","Process encrypted inbox"))}
+  }
+  item{
+   Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("مركز المراجعة","Review inbox"),style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f));AssistChip(onClick={},label={Text(reviews.size.toString())})}
+   if(reviews.isEmpty())Text(vm.t("لا رسائل تحتاج مراجعة","Nothing to review"),color=MaterialTheme.colorScheme.onSurfaceVariant)
+  }
+  items(reviews,key={it.id}){e->
+   val p=e.body?.let(BankParser::parse) as? BankResult.Candidate
+   Surface(shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface){Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    Row{Text(e.sender,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Text(p?.let{vm.amount(it.amount)}?:vm.t("غير مؤكد","Uncertain"))}
+    Text(Instant.ofEpochMilli(e.received).atZone(ZoneId.systemDefault()).toLocalDate().toString(),style=MaterialTheme.typography.labelSmall)
+    Text(vm.t("السبب: ","Reason: ")+reasonLabel(vm,e.reason),style=MaterialTheme.typography.bodySmall)
+    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={reviewing=e},enabled=vm.snapshot.accounts.isNotEmpty()&&!vm.busy){Text(vm.t("مراجعة","Review"))};OutlinedButton(onClick={vm.ignoreBank(e,false)},enabled=!vm.busy){Text(vm.t("تجاهل","Ignore"))}}
+   }}
+  }
+  item{Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("السجل","History"),style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f));TextButton(onClick={history=!history}){Text(if(history)vm.t("إخفاء","Hide")else vm.t("عرض","Show"))}}}
+  if(history)items(vm.snapshot.sms.filter{it.status!="REVIEW"},key={it.id}){e->
+   Column(Modifier.fillMaxWidth().padding(8.dp)){Text(e.sender+" • "+when(e.status){"POSTED"->vm.t("مسجلة","Posted");"DUPLICATE"->vm.t("مكررة","Duplicate");else->vm.t("متجاهلة","Ignored")});if(e.body!=null){Text(if(vm.hidden)"••••••" else e.body,style=MaterialTheme.typography.bodySmall);TextButton(onClick={vm.redactBank(e)}){Text(vm.t("حذف النص دون الحركة","Delete text only"))}}}
+  }
+  item{HorizontalDivider();Text(vm.t("قواعد التعلم","Learned rules"),style=MaterialTheme.typography.titleMedium)}
+  items(vm.snapshot.templates,key={"t"+it.id}){t->Row(verticalAlignment=Alignment.CenterVertically){Text(t.sender+" • "+t.category,modifier=Modifier.weight(1f));TextButton(onClick={vm.removeTemplate(t)}){Text(vm.t("إلغاء","Remove"))}}}
+  items(vm.snapshot.rules,key={"r"+it.id}){r->Row(verticalAlignment=Alignment.CenterVertically){Text(r.label,modifier=Modifier.weight(1f));TextButton(onClick={vm.removeRule(r)}){Text(vm.t("إلغاء","Remove"))}}}
+  item{OutlinedTextField(retention,{retention=it.filter(Char::isDigit).take(4)},label={Text(vm.t("أيام حفظ نصوص العمليات","Days to retain posted texts"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true,modifier=Modifier.fillMaxWidth());TextButton(onClick={retention.toIntOrNull()?.let(vm::setRetention)},enabled=retention.toIntOrNull() in 1..3650){Text(vm.t("حفظ مدة الاحتفاظ","Save retention"))}}
+ }
+ if(adding)SenderDialog(vm,senderEditor){adding=false}
+ reviewing?.let{e->ReviewDialog(vm,e){reviewing=null}}
+ vm.importPreview?.let{batch->AlertDialog(onDismissRequest=vm::cancelImport,title={Text(vm.t("معاينة الاستيراد","Import preview"))},text={Text(vm.t("عدد الرسائل المؤهلة: ","Eligible messages: ")+batch.messages.size+if(batch.truncated)vm.t("\nتم بلوغ حد الدفعة؛ اختر فترة أقصر للرسائل المتبقية.","\nBatch limit reached; select a shorter period for remaining messages.")else "")},confirmButton={TextButton(onClick=vm::applyImport,enabled=!vm.busy){Text(vm.t("استيراد","Import"))}},dismissButton={TextButton(onClick=vm::cancelImport){Text(vm.t("إلغاء","Cancel"))}})}
+}
+@Composable private fun reasonLabel(vm:MaliViewModel,reason:String)=when(reason){
+ "account"->vm.t("ربط الحساب","Link account")
+ "currency"->vm.t("عملة مختلفة","Currency mismatch")
+ "account suffix"->vm.t("رقم الحساب غير مطابق","Account suffix mismatch")
+ "fee review"->vm.t("مراجعة العمولة","Review fee")
+ "reference missing"->vm.t("لا مرجع مؤكد","Reference missing")
+ "confirm template"->vm.t("تأكيد القالب","Confirm template")
+ else->vm.t("الحقول أو نوع العملية غير مؤكدة","Uncertain fields or transaction type")
+}
+@Composable private fun SenderDialog(vm:MaliViewModel,s:BankSender?,close:()->Unit){
+ var address by remember{mutableStateOf(s?.address.orEmpty())};var account by remember{mutableStateOf(s?.accountId.orEmpty())};var suffix by remember{mutableStateOf(s?.suffix.orEmpty())};var auto by remember{mutableStateOf(s?.auto?:false)}
+ AlertDialog(onDismissRequest=close,title={Text(vm.t("ربط مرسل بنكي","Link bank sender"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+  OutlinedTextField(address,{address=it.take(100)},label={Text(vm.t("الاسم أو الرقم كما يظهر","Exact sender name or number"))},enabled=s==null||vm.snapshot.senders.none{it.id==s.id},singleLine=true)
+  Text(vm.t("الحساب المرتبط (اختياري)","Linked account (optional)"))
+  Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){FilterChip(account.isBlank(),{account=""},{Text(vm.t("لاحقًا","Later"))});vm.snapshot.accounts.forEach{a->FilterChip(account==a.id,{account=a.id},{Text(a.name+" "+a.currency)})}}
+  OutlinedTextField(suffix,{suffix=it.filter(Char::isDigit).take(4)},label={Text(vm.t("آخر 4 أرقام (اختياري)","Last 4 digits (optional)"))},singleLine=true)
+  Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("تسجيل القوالب المعتمدة فقط","Auto-post explicitly approved templates only"),modifier=Modifier.weight(1f));Switch(auto,{auto=it})}
+ }},confirmButton={TextButton(onClick={vm.saveSender(address,account.ifBlank{null},suffix,auto);close()},enabled=address.isNotBlank()&&(suffix.isBlank()||suffix.length==4)&&!vm.busy){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
+}
+@Composable private fun ReviewDialog(vm:MaliViewModel,e:BankEvent,close:()->Unit){
+ val parsed=remember(e){e.body?.let(BankParser::parse) as? BankResult.Candidate}
+ val linked=vm.snapshot.senders.firstOrNull{it.id==e.sender}?.accountId
+ var account by remember{mutableStateOf(linked?:vm.snapshot.accounts.firstOrNull{it.currency==parsed?.amount?.currency?.name}?.id?:vm.snapshot.accounts.first().id)}
+ var amount by remember{mutableStateOf(parsed?.amount?.let{BigDecimal.valueOf(it.minor,it.currency.scale).toPlainString()}.orEmpty())}
+ var income by remember{mutableStateOf(parsed?.income?:false)}
+ var title by remember{mutableStateOf(parsed?.merchant?.ifBlank{e.sender}?:e.sender)}
+ var category by remember{mutableStateOf(e.body?.let{b->vm.snapshot.templates.firstOrNull{it.id==BankParser.template(e.sender,b)}?.category}.orEmpty())}
+ var learn by remember{mutableStateOf(false)}
+ var reveal by remember{mutableStateOf(false)}
+ val a=vm.snapshot.accounts.first{it.id==account}
+ val validAmount=runCatching{Money.parse(amount,Currency.valueOf(a.currency)).minor>0}.getOrDefault(false)
+ AlertDialog(onDismissRequest=close,title={Text(vm.t("مراجعة الحركة","Review transaction"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+  Text(e.sender,fontWeight=FontWeight.SemiBold)
+  if(!vm.hidden&&reveal)Text(e.body.orEmpty(),style=MaterialTheme.typography.bodySmall)
+  TextButton(onClick={reveal=!reveal},enabled=!vm.hidden){Text(if(reveal)vm.t("إخفاء النص","Hide text")else vm.t("عرض نص الرسالة","Show SMS text"))}
+  if(vm.hidden){Text(vm.t("الأرقام مخفية. أظهر المبالغ من زر العين قبل المراجعة.","Amounts are hidden. Use the eye button before reviewing."));return@Column}
+  Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){vm.snapshot.accounts.forEach{x->FilterChip(account==x.id,{account=x.id},{Text(x.name+" "+x.currency)})}}
+  Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){FilterChip(!income,{income=false},{Text(vm.t("مصروف","Expense"))});FilterChip(income,{income=true},{Text(vm.t("دخل","Income"))})}
+  OutlinedTextField(amount,{amount=it.take(40)},label={Text(vm.t("المبلغ ","Amount ")+a.currency)},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true)
+  OutlinedTextField(title,{title=it.take(150)},label={Text(vm.t("الوصف","Description"))},singleLine=true)
+  OutlinedTextField(category,{category=it.take(100)},label={Text(vm.t("التصنيف","Category"))},singleLine=true)
+  parsed?.balance?.let{b->
+   Text(vm.t("رصيد الرسالة: ","Bank-reported balance: ")+b.format())
+   Text(vm.t("رصيد الدفتر الحالي: ","Current ledger balance: ")+vm.snapshot.balance(a).format(),style=MaterialTheme.typography.bodySmall)
+   Text(vm.t("لا يعدّل مالي الرصيد تلقائيًا؛ قد يختلف بسبب التاريخ أو الحجز.","Mali never overwrites the balance; date and pending holds can differ."),style=MaterialTheme.typography.bodySmall)
+  }
+  parsed?.fee?.let{Text(vm.t("عمولة منفصلة عند تأكيد المبلغ: ","Separate fee when amount confirmed: ")+it.format())}
+  Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("تعلم التصنيف واعتماد هذا القالب","Learn category and approve this template"),modifier=Modifier.weight(1f));Checkbox(learn,{learn=it},enabled=parsed!=null)}
+  TextButton(onClick={vm.ignoreBank(e,true);close()}){Text(vm.t("تجاهل وتعلّم النمط","Ignore and learn pattern"))}
+ }},confirmButton={TextButton(onClick={vm.confirmBank(e,a,amount,income,title,category,learn);close()},enabled=!vm.hidden&&validAmount&&title.isNotBlank()&&!vm.busy){Text(vm.t("تأكيد الحركة","Confirm transaction"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
+}

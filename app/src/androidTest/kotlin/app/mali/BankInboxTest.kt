@@ -8,7 +8,7 @@ import org.junit.runner.RunWith
 class BankInboxTest{
  @Test fun encryptedQueueAllowsOnlyApprovedFinancialMessages(){
   val ctx=InstrumentationRegistry.getInstrumentation().targetContext
-  val inbox=BankInbox(ctx);val key=ByteArray(32){(it+1).toByte()};val privateKey=inbox.open(key)
+  val namespace="test-inbox-"+System.nanoTime();val inbox=BankInbox(ctx,namespace);val key=ByteArray(32){(it+1).toByte()};val privateKey=inbox.open(key)
   inbox.configure(true,setOf("TESTBANK"))
   try{
    assertFalse(inbox.capture(IncomingSms("OTHER",1,"Purchase ILS 5")))
@@ -20,6 +20,6 @@ class BankInboxTest{
    assertEquals(message,inbox.read(file,privateKey))
    assertEquals(message,inbox.read(file,inbox.open(key)))
    inbox.acknowledge(file);assertFalse(file.exists())
-  }finally{inbox.configure(false,emptySet());ctx.noBackupFilesDir.resolve("bank-inbox-v1").deleteRecursively()}
+  }finally{inbox.configure(false,emptySet());ctx.noBackupFilesDir.resolve(namespace).deleteRecursively()}
  }
 }

@@ -13,12 +13,12 @@ import javax.crypto.spec.*
 import org.json.*
 /** Receiver owns only public encryption key and independently encrypted allowlist. */
 data class IncomingSms(val sender:String,val date:Long,val body:String)
-class BankInbox(private val context:Context){
- private val root=File(context.noBackupFilesDir,"bank-inbox-v1").apply{mkdirs()}
+class BankInbox(private val context:Context,private val namespace:String="bank-inbox-v1"){
+ private val root=File(context.noBackupFilesDir,namespace).apply{mkdirs()}
  private val keyFile=AtomicFile(File(root,"keys"))
  private val config=AtomicFile(File(root,"allow"))
  private val queue=File(root,"queue").apply{mkdirs()}
- private val alias="mali-sms-allow-v1"
+ private val alias="mali-sms-allow-"+namespace
  companion object {
   private val lock=Any()
   private val random=SecureRandom()
@@ -58,7 +58,7 @@ class BankInbox(private val context:Context){
   val data=JSONObject().put("enabled",enabled).put("senders",JSONArray(senders.map(BankParser::sender))).toString().toByteArray()
   try{write(config,encrypt(allowKey(true),data,"mali-inbox-allow-v1"))}finally{data.fill(0)}
  }}
- fun allowed():Set<String>=synchronized(lock){
+ fun allowed():Set<String> =synchronized(lock){
   if(!config.baseFile.exists())return@synchronized emptySet()
   val data=decrypt(allowKey(false),config.readFully(),"mali-inbox-allow-v1")
   try{val j=JSONObject(data.toString(Charsets.UTF_8));if(!j.getBoolean("enabled"))emptySet()else j.getJSONArray("senders").let{a->(0 until a.length()).map{a.getString(it)}.toSet()}}finally{data.fill(0)}
@@ -77,7 +77,7 @@ class BankInbox(private val context:Context){
   }finally{secret.fill(0);plain.fill(0)}
   true
  }
- fun pending():List<File>=synchronized(lock){queue.listFiles().orEmpty().filter{it.extension=="sms"}.sortedBy{it.lastModified()}}
+ fun pending():List<File> =synchronized(lock){queue.listFiles().orEmpty().filter{it.extension=="sms"}.sortedBy{it.lastModified()}}
  fun read(file:File,key:PrivateKey):IncomingSms{
   require(file.parentFile==queue&&file.length() in 285..40000)
   val bytes=AtomicFile(file).readFully()
