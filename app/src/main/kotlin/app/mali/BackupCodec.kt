@@ -13,7 +13,7 @@ object BackupCodec{
   .put("senders",array(s.senders.map{JSONObject().put("id",it.id).put("address",it.address).put("account",it.accountId?:JSONObject.NULL).put("suffix",it.suffix?:JSONObject.NULL).put("auto",it.auto)}))
   .put("sms",array(s.sms.map{JSONObject().put("id",it.id).put("sender",it.sender).put("body",it.body?:JSONObject.NULL).put("received",it.received.toString()).put("status",it.status).put("reason",it.reason).put("entry",it.entryId?:JSONObject.NULL).put("reference",it.referenceKey?:JSONObject.NULL)}))
   .put("templates",array(s.templates.map{JSONObject().put("id",it.id).put("sender",it.sender).put("category",it.category).put("auto",it.auto)}))
-  .put("categories",array(s.categories.map{JSONObject().put("id",it.id).put("name",it.name).put("parent",it.parentId?:JSONObject.NULL)}))
+  .put("categories",array(s.categories.map{JSONObject().put("id",it.id).put("name",it.name).put("parent",it.parentId?:JSONObject.NULL).put("color",it.color)}))
   .put("rates",array(s.rates.map{JSONObject().put("id",it.id).put("base",it.base).put("counter",it.counter).put("day",it.day).put("rate",it.rate)}))
   .put("quick",array(s.quick.map{JSONObject().put("id",it.id).put("name",it.name).put("account",it.accountId).put("kind",it.kind).put("minor",it.minor.toString()).put("category",it.category)}))
   .put("splits",array(s.splits.map{JSONObject().put("id",it.id).put("entry",it.entryId).put("category",it.category).put("minor",it.minor.toString())}))
@@ -33,7 +33,7 @@ object BackupCodec{
    objects(root.optJSONArray("senders")?:JSONArray(),1000).map{BankSender(it.getString("id"),it.getString("address"),optional(it,"account"),optional(it,"suffix"),it.getBoolean("auto"))},
    objects(root.optJSONArray("sms")?:JSONArray(),50000).map{BankEvent(it.getString("id"),it.getString("sender"),optional(it,"body"),it.getString("received").toLong(),it.getString("status"),it.getString("reason"),optional(it,"entry"),optional(it,"reference"))},
    objects(root.optJSONArray("templates")?:JSONArray(),10000).map{BankTemplate(it.getString("id"),it.getString("sender"),it.getString("category"),it.getBoolean("auto"))},
-   objects(root.optJSONArray("categories")?:JSONArray(),5000).map{FinanceCategory(it.getString("id"),it.getString("name"),optional(it,"parent"))},
+   objects(root.optJSONArray("categories")?:JSONArray(),5000).map{FinanceCategory(it.getString("id"),it.getString("name"),optional(it,"parent"),it.optString("color",""))},
    objects(root.optJSONArray("rates")?:JSONArray(),10000).map{FxQuote(it.getString("id"),it.getString("base"),it.getString("counter"),it.getString("day"),it.getString("rate"))},
    objects(root.optJSONArray("quick")?:JSONArray(),1000).map{QuickEntry(it.getString("id"),it.getString("name"),it.getString("account"),it.getString("kind"),it.getString("minor").toLong(),it.getString("category"))},
    objects(root.optJSONArray("splits")?:JSONArray(),100000).map{ExpenseSplit(it.getString("id"),it.getString("entry"),it.getString("category"),it.getString("minor").toLong())},

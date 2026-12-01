@@ -35,7 +35,7 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
  MaliTheme(vm.theme,vm.palette,vm.fontStyle){
   CompositionLocalProvider(LocalLayoutDirection provides if(vm.arabic)LayoutDirection.Rtl else LayoutDirection.Ltr){
    Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
-    if(vm.locked)LockScreen(vm) else MainScreen(vm,documentActive)
+    if(!vm.configured&&!vm.onboardingDone)Onboarding(vm) else if(vm.locked)LockScreen(vm) else BoxWithConstraints(Modifier.fillMaxSize()){MainScreen(vm,documentActive,maxWidth>=720.dp)}
    }
   }
  }
@@ -67,7 +67,7 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
  }},confirmButton={TextButton(onClick={vm.recover(token,newPin,newConfirm);recovery=false;token="";newPin="";newConfirm=""},enabled=token.length==43&&newPin.length>=6&&newPin==newConfirm&&!vm.busy){Text(vm.t("استرداد","Recover"))}},dismissButton={TextButton(onClick={recovery=false;token="";newPin="";newConfirm=""}){Text(vm.t("إلغاء","Cancel"))}})
 }
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun MainScreen(vm:MaliViewModel,documentActive:(Boolean)->Unit){
+@Composable private fun MainScreen(vm:MaliViewModel,documentActive:(Boolean)->Unit,wide:Boolean){
  var page by rememberSaveable{mutableStateOf(Page.HOME)}
  var dialog by remember{mutableStateOf("")}
  var entryKind by remember{mutableStateOf("EXPENSE")}
@@ -83,10 +83,12 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
    IconButton(onClick={vm.toggleHidden()},modifier=Modifier.testTag("eye")){Icon(if(vm.hidden)Icons.Default.VisibilityOff else Icons.Default.Visibility,vm.t(if(vm.hidden)"إظهار المبالغ" else "إخفاء المبالغ",if(vm.hidden)"Show amounts" else "Hide amounts"))}
    IconButton(onClick={vm.lock()}){Icon(Icons.Default.Lock,vm.t("قفل","Lock"))}
   })},
-  bottomBar={NavigationBar{items.forEach{(p,icon)->NavigationBarItem(selected=page==p||((page==Page.LAB||page==Page.BANK)&&p==Page.MORE),onClick={page=p;if(vm.haptics)feedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)},icon={Icon(icon,null)},label={Text(label(p),maxLines=1)})}}},
+  bottomBar={if(!wide)NavigationBar{items.forEach{(p,icon)->NavigationBarItem(selected=page==p||((page==Page.LAB||page==Page.BANK)&&p==Page.MORE),onClick={page=p;if(vm.haptics)feedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)},icon={Icon(icon,null)},label={Text(label(p),maxLines=1)})}}},
   floatingActionButton={if(page in listOf(Page.HOME,Page.MOVES,Page.ACCOUNTS,Page.BUDGET))ExtendedFloatingActionButton(onClick={dialog=when(page){Page.ACCOUNTS->"account";Page.BUDGET->"budget";else->if(vm.snapshot.accounts.isEmpty())"account" else "entry"}},icon={Icon(Icons.Default.Add,null)},text={Text(when(page){Page.ACCOUNTS->vm.t("حساب","Account");Page.BUDGET->vm.t("ميزانية","Budget");else->vm.t("إضافة","Add")})})}
  ){padding->
-  Box(Modifier.fillMaxSize().padding(padding),contentAlignment=Alignment.TopCenter){
+  Row(Modifier.fillMaxSize().padding(padding)){
+   if(wide)NavigationRail{items.forEach{(p,ic)->NavigationRailItem(selected=page==p||p==Page.MORE&&page !in items.map{it.first},onClick={page=p},icon={Icon(ic,null)},label={Text(label(p))})}}
+  Box(Modifier.weight(1f).fillMaxHeight(),contentAlignment=Alignment.TopCenter){
    Box(Modifier.widthIn(max=900.dp).fillMaxSize()){
    Crossfade(targetState=page,animationSpec=if(vm.reduceMotion)androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(180),label="navigation") { target->
     when(target){
@@ -107,6 +109,7 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
    if(vm.busy)LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
    }
   }
+  }
  }
  if(dialog=="account")AccountDialog(vm){dialog=""}
  if(dialog=="entry")EntryDialog(vm,entryKind){dialog="";entryKind="EXPENSE"}
@@ -116,8 +119,10 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
 @Composable private fun SectionTitle(title:String,action:String?=null,onClick:()->Unit={}){
  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(title,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f));if(action!=null)TextButton(onClick=onClick){Text(action)}}
 }
-@Composable private fun Home(vm:MaliViewModel,accounts:()->Unit,moves:()->Unit,add:()->Unit,entry:()->Unit){
- val s=vm.snapshot
+@Composable private fun Home(vm:MaliViewModel,accounts:()->Unit,moves:()->Unit,add:()->Unit,entry:()->Unit,preview:Snapshot?=null){
+ val s=preview?:vm.snapshot
+ fun display(m:Money)=if(preview!=null)m.format()else vm.amount(m)
+ fun monthly(k:Kind,c:Currency)=if(preview==null)vm.monthlyTotal(k,c)else app.mali.ledger.Ledger.total(k,c,s.activeEntries.map{it.journal()})
  LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=18.dp,end=18.dp,top=12.dp,bottom=96.dp),verticalArrangement=Arrangement.spacedBy(if(vm.compact)8.dp else 16.dp)){
   vm.homeOrder.split(",").forEach{section->when(section){
   "balances"->{item{
@@ -127,13 +132,13 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
      val currencies=s.accounts.map{Currency.valueOf(it.currency)}.distinct().ifEmpty{listOf(Currency.ILS)}
      currencies.forEachIndexed{index,c->
       val value=s.accounts.filter{it.currency==c.name}.fold(Money(c,0)){a,b->a+s.balance(b)}
-      Text(vm.amount(value),style=if(index==0)MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,modifier=Modifier.testTag("total-"+c.name))
+      Text(display(value),style=if(index==0)MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,modifier=Modifier.testTag("total-"+c.name))
      }
      HorizontalDivider(color=MaterialTheme.colorScheme.onPrimary.copy(alpha=.25f))
      Text(vm.t("هذا الشهر","This month"),style=MaterialTheme.typography.labelMedium)
      currencies.forEach{c->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-      Column{Text(vm.t("الدخل","Income"),style=MaterialTheme.typography.labelSmall);Text(vm.amount(vm.monthlyTotal(Kind.INCOME,c)),fontWeight=FontWeight.SemiBold)}
-      Column{Text(vm.t("المصروف","Expenses"),style=MaterialTheme.typography.labelSmall);Text(vm.amount(vm.monthlyTotal(Kind.EXPENSE,c)),fontWeight=FontWeight.SemiBold)}
+      Column{Text(vm.t("الدخل","Income"),style=MaterialTheme.typography.labelSmall);Text(display(monthly(Kind.INCOME,c)),fontWeight=FontWeight.SemiBold)}
+      Column{Text(vm.t("المصروف","Expenses"),style=MaterialTheme.typography.labelSmall);Text(display(monthly(Kind.EXPENSE,c)),fontWeight=FontWeight.SemiBold)}
      }}
     }
    }
@@ -142,11 +147,11 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
   }
   "accounts"->{item{SectionTitle(vm.t("الحسابات","Accounts"),vm.t("عرض الكل","View all"),accounts)}
   if(s.accounts.isEmpty())item{Empty(vm.t("أضف حسابك الأول","Add your first account"),vm.t("ابدأ برصيدك الحالي دون أي اتصال بنكي.","Start with your current balance. No bank connection."))}
-  items(s.accounts.take(4),key={it.id}){AccountRow(vm,it)}
+  items(s.accounts.take(4),key={it.id}){AccountRow(vm,it,preview)}
   }
   "activity"->{item{SectionTitle(vm.t("آخر الحركات","Recent activity"),vm.t("عرض الكل","View all"),moves)}
   if(s.activeEntries.isEmpty())item{Empty(vm.t("لا توجد حركات","No transactions yet"),vm.t("سجل دخلك ومصروفاتك محليًا.","Record income and expenses locally."))}
-  items(s.activeEntries.take(5),key={it.id}){EntryRow(vm,it)}
+  items(s.activeEntries.take(5),key={it.id}){EntryRow(vm,it,preview)}
   }
   "privacy"->{item{Surface(shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceVariant){Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Shield,null);Spacer(Modifier.width(12.dp));Text(vm.t("خزنة محلية مشفرة • لا إنترنت","Encrypted local vault • no Internet"),style=MaterialTheme.typography.bodyMedium)}}}}
   }}
@@ -155,21 +160,23 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
 @Composable private fun Empty(title:String,description:String){
  Column(Modifier.fillMaxWidth().padding(vertical=20.dp,horizontal=12.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(5.dp)){Icon(Icons.Default.AccountBalanceWallet,null,Modifier.size(32.dp),tint=MaterialTheme.colorScheme.primary);Text(title,fontWeight=FontWeight.SemiBold);Text(description,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
 }
-@Composable private fun AccountRow(vm:MaliViewModel,a:Account){
+@Composable private fun AccountRow(vm:MaliViewModel,a:Account,preview:Snapshot?=null){
  Row(Modifier.fillMaxWidth().padding(vertical=if(vm.compact)4.dp else 8.dp),verticalAlignment=Alignment.CenterVertically){
   Surface(shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.primaryContainer){Icon(when(a.type){"BANK"->Icons.Default.AccountBalance;"DEBT"->Icons.Default.CreditCard;else->Icons.Default.AccountBalanceWallet},null,Modifier.padding(13.dp).size(24.dp))}
   Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text(a.name,fontWeight=FontWeight.SemiBold);Text(a.currency+" • "+typeLabel(vm,a.type),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
-  Text(vm.amount(vm.snapshot.balance(a)),fontWeight=FontWeight.SemiBold,modifier=Modifier.testTag("balance-"+a.id))
+  Text(if(preview!=null)preview.balance(a).format()else vm.amount(vm.snapshot.balance(a)),fontWeight=FontWeight.SemiBold,modifier=Modifier.testTag("balance-"+a.id))
  }
 }
 private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("بنك","Bank");"WALLET"->vm.t("محفظة","Wallet");"DEBT"->vm.t("التزام","Debt");else->vm.t("نقد","Cash")}
-@Composable private fun AccountList(vm:MaliViewModel){
+@Composable private fun AccountList(vm:MaliViewModel,preview:Snapshot?=null){
+ val data=preview?:vm.snapshot
  LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,12.dp,18.dp,96.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-  if(vm.snapshot.accounts.isEmpty())item{Empty(vm.t("لا حسابات بعد","No accounts"),vm.t("اضغط إضافة حساب.","Tap to add an account."))}
-  items(vm.snapshot.accounts,key={it.id}){a->if(vm.accountCards)Surface(color=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(20.dp)){Box(Modifier.padding(if(vm.compact)8.dp else 14.dp)){AccountRow(vm,a)}}else{AccountRow(vm,a);HorizontalDivider()}}
+  if(data.accounts.isEmpty())item{Empty(vm.t("لا حسابات بعد","No accounts"),vm.t("اضغط إضافة حساب.","Tap to add an account."))}
+  items(data.accounts,key={it.id}){a->if(vm.accountCards)Surface(color=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(20.dp)){Box(Modifier.padding(if(vm.compact)8.dp else 14.dp)){AccountRow(vm,a,preview)}}else{AccountRow(vm,a,preview);HorizontalDivider()}}
  }
 }
-@Composable private fun EntryRow(vm:MaliViewModel,e:Entry){
+@Composable private fun EntryRow(vm:MaliViewModel,e:Entry,preview:Snapshot?=null){
+ val data=preview?:vm.snapshot
  val income=e.kind in listOf(Kind.INCOME.name,Kind.REFUND.name,Kind.FX_IN.name)
  val out=e.kind in listOf(Kind.EXPENSE.name,Kind.FX_OUT.name)
  val kind=when(e.kind){"INCOME"->vm.t("دخل","Income");"EXPENSE"->vm.t("مصروف","Expense");"TRANSFER","FX_OUT","FX_IN"->vm.t("تحويل","Transfer");"REFUND"->vm.t("استرداد","Refund");else->vm.t("افتتاحي","Opening")}
@@ -177,21 +184,22 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
  Row(Modifier.fillMaxWidth().padding(vertical=if(vm.compact)4.dp else 8.dp),verticalAlignment=Alignment.CenterVertically){
   Surface(shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surfaceVariant){Icon(if(income)Icons.Default.SouthWest else if(out)Icons.Default.NorthEast else Icons.Default.SwapHoriz,null,Modifier.padding(12.dp).size(22.dp))}
   Spacer(Modifier.width(12.dp))
-  Column(Modifier.weight(1f)){Text(e.title,fontWeight=FontWeight.Medium);Text(kind+" • "+(vm.snapshot.accounts.firstOrNull{it.id==e.accountId}?.name?:"")+" • "+d,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant);if(e.category.isNotBlank())Text(e.category,style=MaterialTheme.typography.labelSmall)}
-  Text(if(vm.hidden)"••••" else (if(out)"−" else if(income)"+ " else "")+vm.amount(Money(Currency.valueOf(e.currency),e.minor)),fontWeight=FontWeight.SemiBold,color=if(income)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+  Column(Modifier.weight(1f)){Text(e.title,fontWeight=FontWeight.Medium);Text(kind+" • "+(data.accounts.firstOrNull{it.id==e.accountId}?.name?:"")+" • "+d,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant);if(e.category.isNotBlank())Text(e.category,style=MaterialTheme.typography.labelSmall)}
+  Text(if(vm.hidden&&preview==null)"••••" else (if(out)"−" else if(income)"+ " else "")+(if(preview!=null)Money(Currency.valueOf(e.currency),e.minor).format()else vm.amount(Money(Currency.valueOf(e.currency),e.minor))),fontWeight=FontWeight.SemiBold,color=if(income)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
  }
 }
-@Composable private fun ActivityList(vm:MaliViewModel){
+@Composable private fun ActivityList(vm:MaliViewModel,preview:Snapshot?=null){
+ val data=preview?:vm.snapshot
  var search by rememberSaveable{mutableStateOf("")}
  var filter by rememberSaveable{mutableStateOf("ALL")}
  var grouping by rememberSaveable{mutableStateOf("DAY")}
- val entries=vm.snapshot.activeEntries.filter{(filter=="ALL"||it.kind==filter)&&(search.isBlank()||it.title.contains(search,true)||it.category.contains(search,true))}
+ val entries=data.activeEntries.filter{(filter=="ALL"||it.kind==filter)&&(search.isBlank()||it.title.contains(search,true)||it.category.contains(search,true))}
  LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,12.dp,18.dp,96.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
   item{OutlinedTextField(search,{search=it},modifier=Modifier.fillMaxWidth(),label={Text(vm.t("بحث","Search"))},singleLine=true,leadingIcon={Icon(Icons.Default.Search,null)})}
   item{Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("ALL" to vm.t("الكل","All"),"INCOME" to vm.t("دخل","Income"),"EXPENSE" to vm.t("مصروف","Expense"),"TRANSFER" to vm.t("تحويل","Transfer")).forEach{(v,l)->FilterChip(selected=filter==v,onClick={filter=v},label={Text(l)})}}}
   if(entries.isEmpty())item{Empty(vm.t("لا حركات","No transactions"),vm.t("أضف حركة مالية من الزر أدناه.","Add a transaction using the button."))}
   item{Choice(listOf("DAY" to vm.t("حسب اليوم","By day"),"ACCOUNT" to vm.t("حسب الحساب","By account"),"CATEGORY" to vm.t("حسب التصنيف","By category")),grouping){grouping=it}}
-  entries.groupBy{e->when(grouping){"ACCOUNT"->vm.snapshot.accounts.firstOrNull{it.id==e.accountId}?.name.orEmpty();"CATEGORY"->e.category.ifBlank{vm.t("بدون تصنيف","Uncategorized")};else->Planning.day(e).toString()}}.forEach{(label,rows)->item{Text(label,fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.labelLarge)};items(rows,key={it.id}){e->EntryRow(vm,e);HorizontalDivider()}}
+  entries.groupBy{e->when(grouping){"ACCOUNT"->data.accounts.firstOrNull{it.id==e.accountId}?.name.orEmpty();"CATEGORY"->e.category.ifBlank{vm.t("بدون تصنيف","Uncategorized")};else->Planning.day(e).toString()}}.forEach{(label,rows)->item{Text(label,fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.labelLarge)};items(rows,key={it.id}){e->EntryRow(vm,e,preview);HorizontalDivider()}}
  }
 }
 @Composable private fun BudgetList(vm:MaliViewModel){
@@ -281,7 +289,7 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
   Text(vm.t("المظهر","Appearance"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
   Choice(listOf("system" to vm.t("النظام","System"),"light" to vm.t("فاتح","Light"),"dark" to vm.t("داكن","Dark")),vm.theme){vm.changeTheme(it)}
   Choice(listOf("emerald" to vm.t("زمردي","Emerald"),"navy" to vm.t("كحلي","Navy"),"plum" to vm.t("بنفسجي","Plum"),"gold" to vm.t("ذهبي","Gold"),"ocean" to vm.t("فيروزي","Ocean"),"charcoal" to vm.t("فحمي","Charcoal")),vm.palette){vm.changePalette(it)}
-  Choice(listOf("sans" to vm.t("خط النظام","System sans"),"serif" to vm.t("خط تقليدي","System serif")),vm.fontStyle){vm.changeFont(it)}
+  Choice(listOf("sans" to vm.t("خط النظام","System sans"),"serif" to vm.t("خط تقليدي","System serif"),"cairo" to "Cairo","noto" to "Noto Sans Arabic"),vm.fontStyle){vm.changeFont(it)}
   listOf(Triple("compact",vm.compact,vm.t("عرض مضغوط","Compact layout")),Triple("arabicDigits",vm.arabicDigits,vm.t("الأرقام العربية ١٢٣","Arabic digits ١٢٣")),Triple("currencyCode",vm.currencyCode,vm.t("رمز العملة ILS / USD","Currency codes")),Triple("accountCards",vm.accountCards,vm.t("بطاقات الحسابات","Account cards")),Triple("reduceMotion",vm.reduceMotion,vm.t("تقليل الحركة","Reduce motion")),Triple("haptics",vm.haptics,vm.t("اهتزاز عند التنقل","Navigation haptics"))).forEach{(k,v,l)->Row(verticalAlignment=Alignment.CenterVertically){Text(l,modifier=Modifier.weight(1f));Switch(v,{vm.appearance(k,it)})}}
   Text(vm.t("ترتيب الرئيسية","Home sections"),style=MaterialTheme.typography.titleMedium)
   vm.homeOrder.split(",").forEach{key->Row(verticalAlignment=Alignment.CenterVertically){Text(when(key){"balances"->vm.t("الأرصدة","Balances");"accounts"->vm.t("الحسابات","Accounts");"activity"->vm.t("الحركات","Activity");else->vm.t("الخصوصية","Privacy")},modifier=Modifier.weight(1f));IconButton(onClick={vm.moveHomeSection(key,-1)}){Icon(Icons.Default.KeyboardArrowUp,vm.t("أعلى","Up"))};IconButton(onClick={vm.moveHomeSection(key,1)}){Icon(Icons.Default.KeyboardArrowDown,vm.t("أسفل","Down"))}}}
@@ -329,5 +337,34 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
   vm.labHistory.forEach{r->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(r.merchant,modifier=Modifier.weight(1f));Text(vm.amount(r.money))}}
   SectionTitle(vm.t("قواعد التجاهل","Ignore rules"))
   vm.snapshot.rules.forEach{r->Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(r.label,modifier=Modifier.weight(1f));TextButton(onClick={vm.removeRule(r)}){Text(vm.t("إلغاء","Remove"))}}}
+ }
+}
+
+@Composable private fun Onboarding(vm:MaliViewModel){
+ var page by rememberSaveable{mutableIntStateOf(0)}
+ val demo=remember(vm.arabic){
+  val a=Account("demo-wallet",vm.t("محفظة تجريبية","Demo wallet"),"ILS","WALLET")
+  val b=Account("demo-bank",vm.t("بنك تجريبي","Demo bank"),"ILS","BANK")
+  val now=System.currentTimeMillis()
+  Snapshot(accounts=listOf(a,b),entries=listOf(
+   Entry("demo-open",a.id,null,"OPENING","ILS",20000,vm.t("افتتاحي","Opening"),"",now-5000),
+   Entry("demo-income",b.id,null,"INCOME","ILS",70000,vm.t("دخل تجريبي","Demo income"),"",now-4000),
+   Entry("demo-spend",a.id,null,"EXPENSE","ILS",2550,vm.t("مشتريات تجريبية","Demo purchase"),vm.t("تسوق","Shopping"),now-1000)))
+ }
+ Column(Modifier.fillMaxSize().safeDrawingPadding()){
+  Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+   Column(Modifier.weight(1f)){Text(vm.t("تعرّف على مالي","Explore Mali"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold);Text(vm.t("معاينة معزولة · بيانات وهمية","Isolated preview · fictional data"),style=MaterialTheme.typography.labelSmall)}
+   TextButton(onClick=vm::finishOnboarding,modifier=Modifier.testTag("skipOnboarding")){Text(vm.t("تخطي","Skip"))}
+  }
+  Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf(vm.t("الرئيسية","Home"),vm.t("الحسابات","Accounts"),vm.t("الحركات","Activity")).forEachIndexed{i,label->FilterChip(page==i,{page=i},{Text(label)})}}
+  Box(Modifier.weight(1f).fillMaxWidth()){
+   when(page){
+    0->Home(vm,{page=1},{page=2},{page=1},{page=2},demo)
+    1->AccountList(vm,demo)
+    else->ActivityList(vm,demo)
+   }
+  }
+  Text(vm.t("يمكنك تصفح الشاشات والبحث والتصفية دون حفظ أي بيانات. عند البدء ستنشئ خزنة فارغة.","Browse real screens and filter without saving data. Getting started creates an empty vault."),modifier=Modifier.padding(horizontal=18.dp),style=MaterialTheme.typography.bodySmall)
+  Button(onClick={if(page<2)page++ else vm.finishOnboarding()},modifier=Modifier.fillMaxWidth().padding(16.dp)){Text(if(page<2)vm.t("التالي","Next")else vm.t("إنشاء خزنـتي","Create my vault"))}
  }
 }

@@ -9,7 +9,7 @@ import java.time.LocalDate
 import java.util.UUID
 import org.json.JSONObject
 @Entity(tableName="finance_categories")
-data class FinanceCategory(@PrimaryKey val id:String,val name:String,val parentId:String?)
+data class FinanceCategory(@PrimaryKey val id:String,val name:String,val parentId:String?,@ColumnInfo(defaultValue="''") val color:String="")
 @Entity(tableName="fx_quotes")
 data class FxQuote(@PrimaryKey val id:String,val base:String,val counter:String,val day:String,val rate:String)
 @Entity(tableName="quick_entries")
@@ -42,10 +42,14 @@ class LedgerExtras(private val db:MaliDatabase){
   require(used+BigInteger.valueOf(amount.minor)<=BigInteger.valueOf(original.minor))
   check(repo.post(Entry(id(),original.accountId,null,Kind.REFUND.name,original.currency,amount.minor,title,original.category,System.currentTimeMillis(),relatedId=originalId)))
  }
- suspend fun category(name:String,parent:String?)=db.withTransaction{
+ suspend fun category(name:String,parent:String?,color:String="")=db.withTransaction{
   val s=repo.snapshot();require(name.trim().length in 1..100&&(parent==null||s.categories.any{it.id==parent&&it.parentId==null}))
   require(s.categories.none{it.name.equals(name.trim(),true)&&it.parentId==parent})
-  dao.putCategory(FinanceCategory(id(),name.trim(),parent))
+  require(color.isEmpty()||color.matches(Regex("#[0-9A-Fa-f]{6}")));dao.putCategory(FinanceCategory(id(),name.trim(),parent,color))
+ }
+ suspend fun categoryColor(id:String,color:String)=db.withTransaction{
+  require(color.isEmpty()||color.matches(Regex("#[0-9A-Fa-f]{6}")))
+  val c=dao.categories().single{it.id==id};dao.putCategory(c.copy(color=color))
  }
  suspend fun rate(base:Currency,counter:Currency,day:String,value:String)=db.withTransaction{
   val quote=FxQuote(base.name+":"+counter.name+":"+day,base.name,counter.name,day,value)
@@ -113,7 +117,7 @@ class LedgerExtras(private val db:MaliDatabase){
   fun validate(s:Snapshot){
    require(s.categories.size<=5000&&s.rates.size<=10000&&s.quick.size<=1000&&s.splits.size<=100000&&s.revisions.size<=100000)
    require(s.categories.map{it.id}.distinct().size==s.categories.size&&s.rates.map{it.id}.distinct().size==s.rates.size&&s.quick.map{it.id}.distinct().size==s.quick.size&&s.splits.map{it.id}.distinct().size==s.splits.size&&s.revisions.map{it.id}.distinct().size==s.revisions.size)
-   s.categories.forEach{c->require(c.name.length in 1..100&&(c.parentId==null||s.categories.any{it.id==c.parentId&&it.parentId==null}))}
+   s.categories.forEach{c->require((c.color.isEmpty()||c.color.matches(Regex("#[0-9A-Fa-f]{6}")))&&c.name.length in 1..100&&(c.parentId==null||s.categories.any{it.id==c.parentId&&it.parentId==null}))}
    s.rates.forEach(::validateRate)
    s.quick.forEach{q->require(q.minor>0&&q.name.length in 1..100&&q.kind in listOf("INCOME","EXPENSE")&&s.accounts.any{it.id==q.accountId})}
    s.splits.groupBy{it.entryId}.forEach{(id,parts)->val e=s.entries.single{it.id==id};require(e.kind=="EXPENSE"&&parts.size in 2..20&&parts.all{it.minor>0&&it.category.length in 1..100}&&parts.fold(BigInteger.ZERO){a,p->a+BigInteger.valueOf(p.minor)}==BigInteger.valueOf(e.minor))}

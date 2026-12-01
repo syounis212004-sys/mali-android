@@ -110,6 +110,7 @@ abstract class MaliDatabase:RoomDatabase(){
   }
   val MIGRATION_2_3=object:Migration(2,3){
    override fun migrate(db:SupportSQLiteDatabase){
+    db.execSQL("ALTER TABLE finance_categories ADD COLUMN color TEXT NOT NULL DEFAULT ''")
     db.execSQL("CREATE TABLE receipts (id TEXT NOT NULL PRIMARY KEY, entryId TEXT NOT NULL, `key` TEXT NOT NULL, encrypted TEXT NOT NULL)")
     db.execSQL("CREATE INDEX index_receipts_entryId ON receipts(entryId)")
     db.execSQL("CREATE TABLE plan_items (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL, accountId TEXT NOT NULL, otherId TEXT, minor INTEGER NOT NULL, due TEXT NOT NULL, category TEXT NOT NULL, allocated INTEGER NOT NULL)")

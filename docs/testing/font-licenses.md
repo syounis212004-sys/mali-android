@@ -1,0 +1,2 @@
+# Bundled fonts
+Cairo and Noto Sans Arabic from google/fonts commit 3be84ecb1cb6f259e6766badc72d86fcb28f5232; respective SIL Open Font License notices in app/src/main/assets/licenses. Original unmodified variable fonts. Source blobs 25641b1c828857698457bcd9f5a102616b4e8033 and f1d01edce4ebaedcbe9a06fc75fec07b304ec3df.

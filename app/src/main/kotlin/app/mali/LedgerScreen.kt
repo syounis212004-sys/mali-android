@@ -26,6 +26,7 @@ private fun Money.decimal()=BigDecimal.valueOf(minor,currency.scale).toPlainStri
  val s=vm.snapshot
  var action by remember{mutableStateOf("")}
  var selected by remember{mutableStateOf<Entry?>(null)}
+ var categoryEdit by remember{mutableStateOf<FinanceCategory?>(null)}
  var search by remember{mutableStateOf("")}
  var account by remember{mutableStateOf("")}
  var currency by remember{mutableStateOf("")}
@@ -53,7 +54,7 @@ private fun Money.decimal()=BigDecimal.valueOf(minor,currency.scale).toPlainStri
   item{Text(vm.t("أسعار الصرف اليدوية","Manual FX quotes"),style=MaterialTheme.typography.titleMedium)}
   items(s.rates.take(12),key={it.id}){r->Text(r.base+" → "+r.counter+" • "+(if(vm.hidden)"••••" else r.rate)+" • "+r.day)}
   item{Text(vm.t("التصنيفات","Categories"),style=MaterialTheme.typography.titleMedium)}
-  items(s.categories,key={it.id}){c->Text((s.categories.firstOrNull{it.id==c.parentId}?.name?.plus(" / ")?:"")+c.name)}
+  items(s.categories,key={it.id}){c->Row(Modifier.fillMaxWidth().clickable{categoryEdit=c},verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(16.dp).background(runCatching{androidx.compose.ui.graphics.Color(android.graphics.Color.parseColor(c.color))}.getOrDefault(MaterialTheme.colorScheme.primary),androidx.compose.foundation.shape.CircleShape));Spacer(Modifier.width(8.dp));Text((s.categories.firstOrNull{it.id==c.parentId}?.name?.plus(" / ")?:"")+c.name,modifier=Modifier.weight(1f));Icon(Icons.Default.Edit,vm.t("تعديل اللون","Edit color"))}}
   item{Text(vm.t("القوالب","Templates"),style=MaterialTheme.typography.titleMedium)}
   items(s.quick,key={it.id}){q->Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(q.name);Text(vm.amount(Money(Currency.valueOf(s.accounts.single{it.id==q.accountId}.currency),q.minor)),style=MaterialTheme.typography.bodySmall)};TextButton(onClick={vm.advanced{it.useQuick(q)}},enabled=!vm.busy&&!vm.hidden){Text(vm.t("تسجيل","Post"))}}}
   item{HorizontalDivider();Text(vm.t("البحث والتعديلات","Search & edits"),style=MaterialTheme.typography.titleMedium)}
@@ -70,6 +71,7 @@ private fun Money.decimal()=BigDecimal.valueOf(minor,currency.scale).toPlainStri
   };HorizontalDivider()}
  }
  if(action=="CATEGORY"||action=="RATE"||action=="QUICK"||action=="FX")LedgerActionDialog(vm,action){action=""}
+ categoryEdit?.let{c->var chosen by remember(c.id){mutableStateOf(c.color)};AlertDialog(onDismissRequest={categoryEdit=null},title={Text(c.name)},text={CategoryColors(chosen){chosen=it}},confirmButton={TextButton(onClick={vm.advanced{it.categoryColor(c.id,chosen)};categoryEdit=null}){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick={categoryEdit=null}){Text(vm.t("إلغاء","Cancel"))}})}
  if(action=="ENTRY")selected?.let{e->LedgerEntryDialog(vm,e){action="";selected=null}}
 }
 @Composable private fun LedgerActionDialog(vm:MaliViewModel,action:String,close:()->Unit){
@@ -77,13 +79,14 @@ private fun Money.decimal()=BigDecimal.valueOf(minor,currency.scale).toPlainStri
  var name by remember{mutableStateOf("")};var value by remember{mutableStateOf("")};var received by remember{mutableStateOf("")};var fee by remember{mutableStateOf("")}
  var aId by remember{mutableStateOf(s.accounts.firstOrNull()?.id.orEmpty())};var bId by remember{mutableStateOf("")}
  var first by remember{mutableStateOf("USD")};var second by remember{mutableStateOf("ILS")};var date by remember{mutableStateOf(LocalDate.now().toString())}
- var parent by remember{mutableStateOf("")};var kind by remember{mutableStateOf("EXPENSE")};var cat by remember{mutableStateOf("")}
+ var parent by remember{mutableStateOf("")};var color by remember{mutableStateOf("")};var kind by remember{mutableStateOf("EXPENSE")};var cat by remember{mutableStateOf("")}
  val a=s.accounts.firstOrNull{it.id==aId};val b=s.accounts.firstOrNull{it.id==bId}
  val valid=when(action){"CATEGORY"->name.isNotBlank();"RATE"->first!=second&&value.isNotBlank();"QUICK"->a!=null&&name.isNotBlank()&&value.isNotBlank();else->a!=null&&b!=null&&a.currency!=b.currency&&value.isNotBlank()&&received.isNotBlank()}
  AlertDialog(onDismissRequest=close,title={Text(when(action){"CATEGORY"->vm.t("تصنيف جديد","New category");"RATE"->vm.t("سعر صرف مؤرخ","Dated exchange rate");"QUICK"->vm.t("قالب سريع","Quick template");else->vm.t("تحويل بين عملتين","Cross-currency transfer")})},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
   if(action=="CATEGORY"||action=="QUICK")OutlinedTextField(name,{name=it.take(100)},label={Text(vm.t("الاسم","Name"))},singleLine=true)
   if(action=="CATEGORY"){
    Pick(listOf("" to vm.t("رئيسي","Top level"))+s.categories.filter{it.parentId==null}.map{it.id to it.name},parent){parent=it}
+   CategoryColors(color){color=it}
   }else if(action=="RATE"){
    Pick(Currency.entries.map{it.name to it.name},first){first=it};Pick(Currency.entries.map{it.name to it.name},second){second=it}
    OutlinedTextField(date,{date=it.take(10)},label={Text("YYYY-MM-DD")},singleLine=true)
@@ -105,7 +108,7 @@ private fun Money.decimal()=BigDecimal.valueOf(minor,currency.scale).toPlainStri
   }
  }},confirmButton={TextButton(onClick={
   vm.advanced{x->when(action){
-   "CATEGORY"->x.category(name,parent.ifBlank{null})
+   "CATEGORY"->x.category(name,parent.ifBlank{null},color)
    "RATE"->x.rate(Currency.valueOf(first),Currency.valueOf(second),date,value)
    "QUICK"->x.quick(name,checkNotNull(a),Kind.valueOf(kind),Money.parse(value,Currency.valueOf(a!!.currency)),cat)
    else->{val f=checkNotNull(a);val t=checkNotNull(b);val c=Currency.valueOf(f.currency);x.transfer(f,t,Money.parse(value,c),Money.parse(received,Currency.valueOf(t.currency)),fee.takeIf{it.isNotBlank()}?.let{Money.parse(it,c)},vm.t("تحويل عملات","FX transfer"))}
@@ -138,4 +141,13 @@ private fun Money.decimal()=BigDecimal.valueOf(minor,currency.scale).toPlainStri
    }
   }
  }},confirmButton={if(mode!="VIEW")TextButton(onClick={vm.advanced{x->when(mode){"EDIT"->x.edit(e.id,title,Money.parse(value,c).minor,cat,notes);"REFUND"->x.refund(e.id,Money.parse(value,c),vm.t("استرداد","Refund"));"SPLIT"->x.split(e.id,listOf(partCat to Money.parse(partValue,c).minor,partCat2 to Money.parse(partValue2,c).minor));"ERASE"->x.erase(e.id);else->Unit}};close()},enabled=!vm.busy&&!vm.hidden){Text(vm.t("تأكيد","Confirm"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إغلاق","Close"))}})
+}
+
+@Composable private fun CategoryColors(selected:String,choose:(String)->Unit){
+ Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+  listOf("","#176A50","#A54C3F","#244D75","#755B20","#69456E","#075D69").forEach{color->
+   val value=if(color.isBlank())MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color(android.graphics.Color.parseColor(color))
+   FilterChip(selected==color,{choose(color)},{Box(Modifier.size(22.dp).background(value,androidx.compose.foundation.shape.CircleShape))})
+  }
+ }
 }
