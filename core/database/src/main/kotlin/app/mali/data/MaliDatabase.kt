@@ -16,12 +16,27 @@ data class Entry(@PrimaryKey val id:String,val accountId:String,val otherId:Stri
 data class Budget(@PrimaryKey val id:String,val category:String,val currency:String,val minor:Long)
 @Entity(tableName="rules")
 data class IgnoreRule(@PrimaryKey val id:String,val label:String)
-data class Snapshot(val accounts:List<Account> = emptyList(),val entries:List<Entry> = emptyList(),val budgets:List<Budget> = emptyList(),val rules:List<IgnoreRule> = emptyList(),val senders:List<BankSender> = emptyList(),val sms:List<BankEvent> = emptyList(),val templates:List<BankTemplate> = emptyList(),val categories:List<FinanceCategory> = emptyList(),val rates:List<FxQuote> = emptyList(),val quick:List<QuickEntry> = emptyList(),val splits:List<ExpenseSplit> = emptyList(),val revisions:List<EntryRevision> = emptyList()){
+data class Snapshot(val accounts:List<Account> = emptyList(),val entries:List<Entry> = emptyList(),val budgets:List<Budget> = emptyList(),val rules:List<IgnoreRule> = emptyList(),val senders:List<BankSender> = emptyList(),val sms:List<BankEvent> = emptyList(),val templates:List<BankTemplate> = emptyList(),val categories:List<FinanceCategory> = emptyList(),val rates:List<FxQuote> = emptyList(),val quick:List<QuickEntry> = emptyList(),val splits:List<ExpenseSplit> = emptyList(),val revisions:List<EntryRevision> = emptyList(),val plans:List<PlanItem> = emptyList(),val planPayments:List<PlanPayment> = emptyList(),val budgetPolicies:List<BudgetPolicy> = emptyList(),val receipts:List<Receipt> = emptyList()){
  val activeEntries get()=entries.filter{it.deletedAt==null}
  fun balance(a:Account)=Ledger.balance(a.id,Currency.valueOf(a.currency),activeEntries.map{it.journal()})
 }
 @Dao
 interface MaliDao{
+ @Query("SELECT * FROM receipts") suspend fun receipts():List<Receipt>
+ @Insert suspend fun putReceipt(r:Receipt)
+ @Query("DELETE FROM receipts WHERE id=:id") suspend fun removeReceipt(id:String)
+ @Query("DELETE FROM receipts WHERE entryId=:id") suspend fun clearEntryReceipts(id:String)
+ @Query("DELETE FROM receipts") suspend fun clearReceipts()
+ @Query("SELECT * FROM plan_items ORDER BY due,id") suspend fun plans():List<PlanItem>
+ @Query("SELECT * FROM plan_payments") suspend fun planPayments():List<PlanPayment>
+ @Query("SELECT * FROM budget_policies") suspend fun budgetPolicies():List<BudgetPolicy>
+ @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun putPlan(p:PlanItem)
+ @Insert suspend fun putPlanPayment(p:PlanPayment)
+ @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun putBudgetPolicy(p:BudgetPolicy)
+ @Query("DELETE FROM plan_items WHERE id=:id") suspend fun removePlan(id:String)
+ @Query("DELETE FROM plan_items") suspend fun clearPlans()
+ @Query("DELETE FROM plan_payments") suspend fun clearPlanPayments()
+ @Query("DELETE FROM budget_policies") suspend fun clearBudgetPolicies()
  @Query("SELECT * FROM accounts ORDER BY name") suspend fun accounts():List<Account>
  @Query("SELECT * FROM entries ORDER BY date DESC,id DESC") suspend fun entries():List<Entry>
  @Query("SELECT * FROM budgets ORDER BY category") suspend fun budgets():List<Budget>
@@ -69,7 +84,7 @@ interface MaliDao{
  @Query("DELETE FROM budgets") suspend fun clearBudgets()
  @Query("DELETE FROM rules") suspend fun clearRules()
 }
-@Database(entities=[Account::class,Entry::class,Budget::class,IgnoreRule::class,BankSender::class,BankEvent::class,BankTemplate::class,FinanceCategory::class,FxQuote::class,QuickEntry::class,ExpenseSplit::class,EntryRevision::class],version=2,exportSchema=true)
+@Database(entities=[Account::class,Entry::class,Budget::class,IgnoreRule::class,BankSender::class,BankEvent::class,BankTemplate::class,FinanceCategory::class,FxQuote::class,QuickEntry::class,ExpenseSplit::class,EntryRevision::class,PlanItem::class,PlanPayment::class,BudgetPolicy::class,Receipt::class],version=3,exportSchema=true)
 abstract class MaliDatabase:RoomDatabase(){
  abstract fun dao():MaliDao
  companion object{
@@ -93,15 +108,27 @@ abstract class MaliDatabase:RoomDatabase(){
     db.execSQL("CREATE TABLE IF NOT EXISTS bank_templates (id TEXT NOT NULL PRIMARY KEY, sender TEXT NOT NULL, category TEXT NOT NULL, auto INTEGER NOT NULL)")
    }
   }
+  val MIGRATION_2_3=object:Migration(2,3){
+   override fun migrate(db:SupportSQLiteDatabase){
+    db.execSQL("ALTER TABLE finance_categories ADD COLUMN color TEXT NOT NULL DEFAULT ''")
+    db.execSQL("CREATE TABLE receipts (id TEXT NOT NULL PRIMARY KEY, entryId TEXT NOT NULL, `key` TEXT NOT NULL, encrypted TEXT NOT NULL)")
+    db.execSQL("CREATE INDEX index_receipts_entryId ON receipts(entryId)")
+    db.execSQL("CREATE TABLE plan_items (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL, accountId TEXT NOT NULL, otherId TEXT, minor INTEGER NOT NULL, due TEXT NOT NULL, category TEXT NOT NULL, allocated INTEGER NOT NULL)")
+    db.execSQL("CREATE TABLE plan_payments (id TEXT NOT NULL PRIMARY KEY, planId TEXT NOT NULL, entryId TEXT NOT NULL)")
+    db.execSQL("CREATE INDEX index_plan_payments_planId ON plan_payments(planId)")
+    db.execSQL("CREATE UNIQUE INDEX index_plan_payments_entryId ON plan_payments(entryId)")
+    db.execSQL("CREATE TABLE budget_policies (id TEXT NOT NULL PRIMARY KEY, startDay INTEGER NOT NULL, rollover INTEGER NOT NULL, warning INTEGER NOT NULL, effective TEXT NOT NULL)")
+   }
+  }
   fun open(context:Context,password:ByteArray,name:String="mali.db"):MaliDatabase{
    System.loadLibrary("sqlcipher")
-   return Room.databaseBuilder(context.applicationContext,MaliDatabase::class.java,name).openHelperFactory(SupportOpenHelperFactory(password.copyOf())).addMigrations(MIGRATION_1_2).build()
+   return Room.databaseBuilder(context.applicationContext,MaliDatabase::class.java,name).openHelperFactory(SupportOpenHelperFactory(password.copyOf())).addMigrations(MIGRATION_1_2,MIGRATION_2_3).build()
   }
  }
 }
 class JournalRepository(private val db:MaliDatabase){
  private val dao=db.dao()
- private suspend fun read()=Snapshot(dao.accounts(),dao.entries(),dao.budgets(),dao.rules(),dao.senders(),dao.sms(),dao.templates(),dao.categories(),dao.rates(),dao.quick(),dao.splits(),dao.revisions())
+ private suspend fun read()=Snapshot(dao.accounts(),dao.entries(),dao.budgets(),dao.rules(),dao.senders(),dao.sms(),dao.templates(),dao.categories(),dao.rates(),dao.quick(),dao.splits(),dao.revisions(),dao.plans(),dao.planPayments(),dao.budgetPolicies(),dao.receipts())
  suspend fun snapshot()=db.withTransaction{read()}
  suspend fun addAccount(a:Account,opening:Entry?)=db.withTransaction{
   require(a.id.isNotBlank()&&!a.id.startsWith("@")&&a.name.isNotBlank()&&a.name.length<=100);Currency.valueOf(a.currency)
@@ -127,12 +154,12 @@ class JournalRepository(private val db:MaliDatabase){
    b.forEach{item->val previous=map[id(item)];require(previous==null||previous==item){"Backup conflict"};map[id(item)]=item}
    return map.values.toList()
   }
-  replace(Snapshot(combine(old.accounts,s.accounts){it.id},combine(old.entries,s.entries){it.id},combine(old.budgets,s.budgets){it.id},combine(old.rules,s.rules){it.id},combine(old.senders,s.senders){it.id},combine(old.sms,s.sms){it.id},combine(old.templates,s.templates){it.id},combine(old.categories,s.categories){it.id},combine(old.rates,s.rates){it.id},combine(old.quick,s.quick){it.id},combine(old.splits,s.splits){it.id},combine(old.revisions,s.revisions){it.id}))
+  replace(Snapshot(combine(old.accounts,s.accounts){it.id},combine(old.entries,s.entries){it.id},combine(old.budgets,s.budgets){it.id},combine(old.rules,s.rules){it.id},combine(old.senders,s.senders){it.id},combine(old.sms,s.sms){it.id},combine(old.templates,s.templates){it.id},combine(old.categories,s.categories){it.id},combine(old.rates,s.rates){it.id},combine(old.quick,s.quick){it.id},combine(old.splits,s.splits){it.id},combine(old.revisions,s.revisions){it.id},combine(old.plans,s.plans){it.id},combine(old.planPayments,s.planPayments){it.id},combine(old.budgetPolicies,s.budgetPolicies){it.id},combine(old.receipts,s.receipts){it.id}))
  }
  suspend fun replace(s:Snapshot)=db.withTransaction{
   validateSnapshot(s)
-  dao.clearEntries();dao.clearAccounts();dao.clearBudgets();dao.clearRules();dao.clearSenders();dao.clearSms();dao.clearTemplates();dao.clearCategories();dao.clearRates();dao.clearQuick();dao.clearSplits();dao.clearRevisions()
-  s.accounts.forEach{dao.insertAccount(it)};s.entries.forEach{dao.insertEntry(it)};s.budgets.forEach{dao.putBudget(it)};s.rules.forEach{dao.putRule(it)};s.senders.forEach{dao.putSender(it)};s.sms.forEach{check(dao.insertSms(it)!=-1L)};s.templates.forEach{dao.putTemplate(it)};s.categories.forEach{dao.putCategory(it)};s.rates.forEach{dao.putRate(it)};s.quick.forEach{dao.putQuick(it)};s.splits.forEach{dao.insertSplit(it)};s.revisions.forEach{dao.insertRevision(it)}
+  dao.clearEntries();dao.clearAccounts();dao.clearBudgets();dao.clearRules();dao.clearSenders();dao.clearSms();dao.clearTemplates();dao.clearCategories();dao.clearRates();dao.clearQuick();dao.clearSplits();dao.clearRevisions();dao.clearPlanPayments();dao.clearPlans();dao.clearBudgetPolicies();dao.clearReceipts()
+  s.accounts.forEach{dao.insertAccount(it)};s.entries.forEach{dao.insertEntry(it)};s.budgets.forEach{dao.putBudget(it)};s.rules.forEach{dao.putRule(it)};s.senders.forEach{dao.putSender(it)};s.sms.forEach{check(dao.insertSms(it)!=-1L)};s.templates.forEach{dao.putTemplate(it)};s.categories.forEach{dao.putCategory(it)};s.rates.forEach{dao.putRate(it)};s.quick.forEach{dao.putQuick(it)};s.splits.forEach{dao.insertSplit(it)};s.revisions.forEach{dao.insertRevision(it)};s.plans.forEach{dao.putPlan(it)};s.planPayments.forEach{dao.putPlanPayment(it)};s.budgetPolicies.forEach{dao.putBudgetPolicy(it)};s.receipts.forEach{dao.putReceipt(it)}
  }
  companion object{
   fun validateEntry(e:Entry,accounts:List<Account>){
@@ -159,6 +186,8 @@ class JournalRepository(private val db:MaliDatabase){
    s.sms.forEach{require(it.id.matches(Regex("[a-f0-9]{64}"))&&it.sender.length in 1..100&&it.received>=0&&(it.body?.length?:0)<=4096&&it.status in setOf("REVIEW","POSTED","IGNORED","DUPLICATE")&&(it.entryId==null||s.entries.any{e->e.id==it.entryId}))}
    s.templates.forEach{require(it.id.matches(Regex("[a-f0-9]{64}"))&&it.category.length<=100&&it.sender.length in 1..100)}
    LedgerExtras.validate(s)
+   Planning.validate(s)
+   ReceiptCrypto.validate(s)
    validateTotals(s.accounts,s.entries)
   }
  }

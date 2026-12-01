@@ -1,0 +1,84 @@
+package app.mali
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import app.mali.money.*
+import java.time.LocalDate
+import java.math.BigInteger
+@Composable private fun FilterOptions(options:List<Pair<String,String>>,selected:String,choose:(String)->Unit){
+ Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){options.forEach{(v,l)->FilterChip(selected==v,{choose(v)},{Text(l)})}}
+}
+@Composable fun ReportScreen(vm:MaliViewModel,documentActive:(Boolean)->Unit){
+ val today=LocalDate.now()
+ var from by remember{mutableStateOf(today.withDayOfMonth(1).toString())};var to by remember{mutableStateOf(today.toString())}
+ var previousFrom by remember{mutableStateOf("")};var previousTo by remember{mutableStateOf("")}
+ var currency by remember{mutableStateOf("ILS")};var account by remember{mutableStateOf("")};var category by remember{mutableStateOf("")}
+ var showDetails by remember{mutableStateOf(false)};var export by remember{mutableStateOf("")};var redact by remember{mutableStateOf(true)}
+ var pending by remember{mutableStateOf<FinancialReport?>(null)}
+ val report=remember(vm.snapshot,from,to,currency,account,category,previousFrom,previousTo){runCatching{
+  require(previousFrom.isBlank()==previousTo.isBlank())
+  Reports.build(vm.snapshot,ReportFilter(LocalDate.parse(from),LocalDate.parse(to),Currency.valueOf(currency),account,category),previousFrom.takeIf{it.isNotBlank()}?.let(LocalDate::parse),previousTo.takeIf{it.isNotBlank()}?.let(LocalDate::parse))
+ }.getOrNull()}
+ val csv=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")){uri->documentActive(false);val r=pending;pending=null;if(uri!=null&&r!=null)vm.exportReport(uri,r,"CSV",redact)}
+ val pdf=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){uri->documentActive(false);val r=pending;pending=null;if(uri!=null&&r!=null)vm.exportReport(uri,r,"PDF",redact)}
+ val xlsx=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")){uri->documentActive(false);val r=pending;pending=null;if(uri!=null&&r!=null)vm.exportReport(uri,r,"XLSX",redact)}
+ LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,12.dp,18.dp,36.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+  item{Text(vm.t("صورتك المالية","Financial overview"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+   FilterOptions(Currency.entries.map{it.name to it.name},currency){currency=it;account=""}
+   FilterOptions(listOf("" to vm.t("كل الحسابات","All accounts"))+vm.snapshot.accounts.filter{it.currency==currency}.map{it.id to it.name},account){account=it}
+   OutlinedTextField(category,{category=it.take(100)},label={Text(vm.t("التصنيف (فارغ للكل)","Category (blank for all)"))},modifier=Modifier.fillMaxWidth(),singleLine=true)
+   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(from,{from=it.take(10)},label={Text(vm.t("من","From"))},modifier=Modifier.weight(1f),singleLine=true);OutlinedTextField(to,{to=it.take(10)},label={Text(vm.t("إلى","To"))},modifier=Modifier.weight(1f),singleLine=true)}
+   Text(vm.t("فترة مقارنة اختيارية YYYY-MM-DD","Optional comparison period YYYY-MM-DD"))
+   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(previousFrom,{previousFrom=it.take(10)},label={Text(vm.t("من","From"))},modifier=Modifier.weight(1f),singleLine=true);OutlinedTextField(previousTo,{previousTo=it.take(10)},label={Text(vm.t("إلى","To"))},modifier=Modifier.weight(1f),singleLine=true)}
+  }
+  if(report==null)item{Text(vm.t("تحقق من تواريخ الفترتين","Check the date ranges"),color=MaterialTheme.colorScheme.error)}
+  report?.let{r->
+   item{Surface(shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.primaryContainer){Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+    Text(vm.t("صافي التدفق","Net flow"),style=MaterialTheme.typography.titleMedium)
+    Text(if(vm.hidden)"••••••" else runCatching{(r.income+(-r.expense)).format()}.getOrDefault(vm.t("خارج النطاق","Out of range")),style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold)
+    Text(vm.t("الدخل: ","Income: ")+vm.amount(r.income));Text(vm.t("المصروف الصافي: ","Net expense: ")+vm.amount(r.expense))
+    Text(vm.t("الفترة المقارنة: ","Comparison: ")+vm.amount(r.previousExpense),style=MaterialTheme.typography.bodySmall)
+    if(!vm.hidden){
+     val max=listOf(r.income.minor,r.expense.minor,r.previousIncome.minor,r.previousExpense.minor,1L).max()
+     listOf(vm.t("دخل حالي","Income") to r.income,vm.t("مصروف حالي","Expense") to r.expense,vm.t("دخل سابق","Previous income") to r.previousIncome,vm.t("مصروف سابق","Previous expense") to r.previousExpense).forEach{(label,m)->Text(label,style=MaterialTheme.typography.labelSmall);LinearProgressIndicator(progress={(m.minor.toDouble()/max.toDouble()).toFloat().coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())}
+    }
+   }}}
+   item{Text(vm.t("مؤشر الصحة المالية","Financial health"),style=MaterialTheme.typography.titleLarge)
+    if(vm.hidden)Text("••••")else{
+     Text(r.health?.let{"$it / 100"}?:vm.t("بيانات غير كافية","Insufficient data"),style=MaterialTheme.typography.headlineMedium)
+     r.factors.forEach{(key,n)->Text(vm.t(when(key){"Savings rate"->"نسبة الادخار";"Current budget"->"الالتزام بالميزانية";"30-day liquidity"->"سيولة التزامات 30 يومًا";else->"الأقساط المستحقة"},key)+": $n/100")}
+     Text(vm.t("متوسط متساوي للمؤشرات المتاحة فقط؛ ليس تقييمًا ائتمانيًا.","Equal average of available factors only; not a credit rating."),style=MaterialTheme.typography.bodySmall)
+     Text(if(r.expense.minor>r.income.minor)vm.t("راجع أكبر التصنيفات وخفف الالتزامات غير الضرورية.","Review the largest categories and reduce optional commitments.")else vm.t("راقب الالتزامات القادمة وخصص جزءًا من الفائض للأهداف.","Monitor upcoming obligations and reserve part of the surplus for goals."))
+    }
+   }
+   item{Text(vm.t("التصنيفات","Categories"),style=MaterialTheme.typography.titleLarge)
+    if(!vm.hidden){
+     val groups=r.lines.filter{it.kind=="EXPENSE"||it.kind=="REFUND"}.groupBy{it.category}.map{(c,rows)->c to rows.fold(BigInteger.ZERO){a,e->a+BigInteger.valueOf(e.amount.minor).let{if(e.kind=="REFUND")it.negate()else it}}}.sortedByDescending{it.second}
+     groups.take(12).forEach{(c,n)->TextButton(onClick={category=c}){Text((c.ifBlank{vm.t("بدون تصنيف","Uncategorized")})+" · "+if(n.bitLength()<=63)Money(r.filter.currency,n.toLong()).format() else "—")}}
+    }else Text("••••")
+   }
+   item{Text(vm.t("حركات غير معتادة","Unusual activity"),style=MaterialTheme.typography.titleLarge)
+    if(!vm.hidden){Text(vm.t("مبالغ أكبر من ثلاثة أضعاف وسيط مصروفات المقارنة، عند وجود خمس حركات سابقة على الأقل.","Amounts above 3× comparison median, with at least five previous expenses."),style=MaterialTheme.typography.bodySmall);r.unusual.forEach{Text(it.title+" · "+it.amount.format())}}else Text("••••")
+   }
+   item{Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("تفاصيل الحركات","Transaction details"),modifier=Modifier.weight(1f));Switch(showDetails,{showDetails=it})}}
+   if(showDetails)items(r.lines.take(100)){l->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(l.date+" · "+l.title,modifier=Modifier.weight(1f));Text(vm.amount(l.amount))}}
+   item{Text(vm.t("تصدير تقرير يدويًا","Export report manually"),style=MaterialTheme.typography.titleMedium)
+    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){listOf("CSV","PDF","XLSX").forEach{type->OutlinedButton(onClick={export=type},enabled=!vm.hidden&&!vm.busy){Text(type)}}}
+   }
+  }
+ }
+ if(export.isNotBlank())AlertDialog(onDismissRequest={export=""},title={Text(vm.t("تصدير غير مشفر","Unencrypted export"))},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+  Text(vm.t("الملف غير مشفر. اختر مكانًا محليًا وآمنًا ولا تشاركه دون مراجعة.","This file is unencrypted. Choose a safe local location and review it before sharing."))
+  Row(verticalAlignment=Alignment.CenterVertically){Checkbox(redact,{redact=it});Text(vm.t("إزالة أسماء الحسابات والأوصاف","Remove account names and descriptions"))}
+ }},confirmButton={TextButton(onClick={pending=report;val type=export;export="";documentActive(true);when(type){"CSV"->csv.launch("Mali-report.csv");"PDF"->pdf.launch("Mali-report.pdf");else->xlsx.launch("Mali-report.xlsx")}},enabled=report!=null&&!vm.hidden){Text(vm.t("تصدير","Export"))}},dismissButton={TextButton(onClick={export=""}){Text(vm.t("إلغاء","Cancel"))}})
+}

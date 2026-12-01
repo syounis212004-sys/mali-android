@@ -25,10 +25,11 @@ class MainActivity:FragmentActivity(){
   super.onCreate(savedInstanceState);enableEdgeToEdge()
   window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
   if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false)
-  model=ViewModelProvider(this)[MaliViewModel::class.java];BackupReminder.ensure(this)
+  model=ViewModelProvider(this)[MaliViewModel::class.java];BackupReminder.ensure(this);model.requestShortcut(intent.action);MaliShortcuts.install(this)
   setContent{val allow=model.screenshotsAllowed&&!model.locked;SideEffect{applyPrivacy(allow)};MaliApp(model){pickingDocument=it}}
  }
  private fun applyPrivacy(allow:Boolean=model.screenshotsAllowed&&!model.locked){if(allow&&lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)else window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)}
+ override fun onNewIntent(intent:Intent){super.onNewIntent(intent);setIntent(intent);model.requestShortcut(intent.action)}
  override fun onResume(){super.onResume();applyPrivacy()}
  override fun onPause(){window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);super.onPause()}
  override fun onStart(){
