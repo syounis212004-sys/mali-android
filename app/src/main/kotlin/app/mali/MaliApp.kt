@@ -30,7 +30,7 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB}
+private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY}
 @Composable fun MaliApp(vm:MaliViewModel,documentActive:(Boolean)->Unit){
  MaliTheme(vm.theme,vm.palette){
   CompositionLocalProvider(LocalLayoutDirection provides if(vm.arabic)LayoutDirection.Rtl else LayoutDirection.Ltr){
@@ -42,6 +42,8 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB}
 }
 @Composable private fun LockScreen(vm:MaliViewModel){
  var pin by remember{mutableStateOf("")};var confirm by remember{mutableStateOf("")}
+ var recovery by remember{mutableStateOf(false)};var token by remember{mutableStateOf("")};var newPin by remember{mutableStateOf("")};var newConfirm by remember{mutableStateOf("")}
+ val activity=androidx.activity.compose.LocalActivity.current as? MainActivity
  Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
   Icon(Icons.Default.AccountBalanceWallet,null,Modifier.size(60.dp),tint=MaterialTheme.colorScheme.primary)
   Text(vm.t("مالي","MALI"),style=MaterialTheme.typography.displaySmall,fontWeight=FontWeight.Bold)
@@ -52,26 +54,33 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB}
   if(!vm.configured)OutlinedTextField(confirm,{confirm=it.filter(Char::isDigit).take(12)},modifier=Modifier.fillMaxWidth().testTag("confirmPin"),label={Text(vm.t("تأكيد الرمز","Confirm PIN"))},visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),singleLine=true)
   Spacer(Modifier.height(12.dp))
   Button(onClick={vm.unlock(pin,confirm);pin="";confirm=""},enabled=pin.length>=6&&!vm.busy,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("unlock")){Text(vm.t(if(vm.configured)"فتح" else "إنشاء خزنة",if(vm.configured)"Unlock" else "Create vault"))}
+  if(vm.configured&&vm.biometricEnabled)OutlinedButton(onClick={activity?.unlockBiometric()},enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text(vm.t("فتح بالبصمة","Unlock with biometrics"))}
+  if(vm.configured&&vm.recoveryReady)TextButton(onClick={recovery=true},enabled=!vm.busy){Text(vm.t("نسيت الرمز","Forgot PIN"))}
   if(vm.busy)CircularProgressIndicator(Modifier.padding(12.dp))
   if(vm.message.isNotEmpty())Text(vm.message,color=MaterialTheme.colorScheme.error)
-  Text(vm.t("نسخة تجريبية 1.0.0 • لا صلاحية إنترنت","1.0.0 preview • no Internet permission"),style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(top=18.dp))
+  Text(vm.t("نسخة تجريبية 1.1.0 • لا صلاحية إنترنت","1.1.0 preview • no Internet permission"),style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(top=18.dp))
  }
+ if(recovery)AlertDialog(onDismissRequest={recovery=false;token="";newPin="";newConfirm=""},title={Text(vm.t("استرداد الخزنة","Recover vault"))},text={Column(Modifier.verticalScroll(rememberScrollState())){
+  OutlinedTextField(token,{token=it.take(43)},label={Text(vm.t("مفتاح الاسترداد","Recovery key"))},visualTransformation=PasswordVisualTransformation())
+  OutlinedTextField(newPin,{newPin=it.filter(Char::isDigit).take(12)},label={Text(vm.t("رمز جديد","New PIN"))},visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword))
+  OutlinedTextField(newConfirm,{newConfirm=it.filter(Char::isDigit).take(12)},label={Text(vm.t("تأكيد الرمز","Confirm PIN"))},visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword))
+ }},confirmButton={TextButton(onClick={vm.recover(token,newPin,newConfirm);recovery=false;token="";newPin="";newConfirm=""},enabled=token.length==43&&newPin.length>=6&&newPin==newConfirm&&!vm.busy){Text(vm.t("استرداد","Recover"))}},dismissButton={TextButton(onClick={recovery=false;token="";newPin="";newConfirm=""}){Text(vm.t("إلغاء","Cancel"))}})
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun MainScreen(vm:MaliViewModel,documentActive:(Boolean)->Unit){
  var page by rememberSaveable{mutableStateOf(Page.HOME)}
  var dialog by remember{mutableStateOf("")}
  val items=listOf(Page.HOME to Icons.Default.Home,Page.ACCOUNTS to Icons.Default.AccountBalanceWallet,Page.MOVES to Icons.Default.ReceiptLong,Page.BUDGET to Icons.Default.PieChart,Page.MORE to Icons.Default.MoreHoriz)
- fun label(p:Page)=when(p){Page.HOME->vm.t("الرئيسية","Home");Page.ACCOUNTS->vm.t("الحسابات","Accounts");Page.MOVES->vm.t("الحركات","Activity");Page.BUDGET->vm.t("الميزانية","Budget");Page.MORE->vm.t("المزيد","More");Page.LAB->vm.t("مختبر الرسائل","SMS lab")}
+ fun label(p:Page)=when(p){Page.HOME->vm.t("الرئيسية","Home");Page.ACCOUNTS->vm.t("الحسابات","Accounts");Page.MOVES->vm.t("الحركات","Activity");Page.BUDGET->vm.t("الميزانية","Budget");Page.MORE->vm.t("المزيد","More");Page.LAB->vm.t("مختبر الرسائل","SMS lab");Page.BANK->vm.t("الرسائل البنكية","Bank SMS");Page.LEDGER->vm.t("المحاسبة","Ledger");Page.SECURITY->vm.t("الأمان","Security")}
  val snack=remember{SnackbarHostState()}
  LaunchedEffect(vm.message){if(vm.message.isNotBlank()){snack.showSnackbar(vm.message);vm.clearMessage()}}
  Scaffold(containerColor=MaterialTheme.colorScheme.background,snackbarHost={SnackbarHost(snack)},
   topBar={TopAppBar(title={Column{Text(if(page==Page.HOME)vm.t("مالي","MALI")else label(page),fontWeight=FontWeight.Bold);if(page==Page.HOME)Text(vm.t("دفترك المالي الخاص","Your private ledger"),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}},actions={
-   if(page==Page.LAB)IconButton(onClick={page=Page.MORE}){Icon(Icons.Default.Close,vm.t("رجوع","Back"))}
+   if(page==Page.LAB||page==Page.BANK||page==Page.LEDGER||page==Page.SECURITY)IconButton(onClick={page=Page.MORE}){Icon(Icons.Default.Close,vm.t("رجوع","Back"))}
    IconButton(onClick={vm.toggleHidden()},modifier=Modifier.testTag("eye")){Icon(if(vm.hidden)Icons.Default.VisibilityOff else Icons.Default.Visibility,vm.t(if(vm.hidden)"إظهار المبالغ" else "إخفاء المبالغ",if(vm.hidden)"Show amounts" else "Hide amounts"))}
    IconButton(onClick={vm.lock()}){Icon(Icons.Default.Lock,vm.t("قفل","Lock"))}
   })},
-  bottomBar={NavigationBar{items.forEach{(p,icon)->NavigationBarItem(selected=page==p||(page==Page.LAB&&p==Page.MORE),onClick={page=p},icon={Icon(icon,null)},label={Text(label(p),maxLines=1)})}}},
+  bottomBar={NavigationBar{items.forEach{(p,icon)->NavigationBarItem(selected=page==p||((page==Page.LAB||page==Page.BANK)&&p==Page.MORE),onClick={page=p},icon={Icon(icon,null)},label={Text(label(p),maxLines=1)})}}},
   floatingActionButton={if(page in listOf(Page.HOME,Page.MOVES,Page.ACCOUNTS,Page.BUDGET))ExtendedFloatingActionButton(onClick={dialog=when(page){Page.ACCOUNTS->"account";Page.BUDGET->"budget";else->if(vm.snapshot.accounts.isEmpty())"account" else "entry"}},icon={Icon(Icons.Default.Add,null)},text={Text(when(page){Page.ACCOUNTS->vm.t("حساب","Account");Page.BUDGET->vm.t("ميزانية","Budget");else->vm.t("إضافة","Add")})})}
  ){padding->
   Box(Modifier.fillMaxSize().padding(padding)){
@@ -81,7 +90,10 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB}
      Page.ACCOUNTS->AccountList(vm)
      Page.MOVES->ActivityList(vm)
      Page.BUDGET->BudgetList(vm)
-     Page.MORE->Settings(vm,{page=Page.LAB},documentActive)
+     Page.MORE->Settings(vm,{page=Page.LAB},{page=Page.BANK},{page=Page.LEDGER},{page=Page.SECURITY},documentActive)
+     Page.BANK->BankScreen(vm)
+     Page.LEDGER->LedgerScreen(vm)
+     Page.SECURITY->SecurityScreen(vm)
      Page.LAB->SmsLab(vm)
     }
    }
@@ -91,7 +103,7 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB}
  if(dialog=="account")AccountDialog(vm){dialog=""}
  if(dialog=="entry")EntryDialog(vm){dialog=""}
  if(dialog=="budget")BudgetDialog(vm){dialog=""}
- vm.restorePreview?.let{p->AlertDialog(onDismissRequest={vm.dismissRestore()},title={Text(vm.t("استبدال جميع البيانات؟","Replace all data?"))},text={Text(vm.t("تم التحقق من النسخة. الحسابات: ","Backup verified. Accounts: ")+p.accounts.size+vm.t("، الحركات: ",", transactions: ")+p.entries.size+vm.t(". ستستبدل البيانات الحالية بالكامل.",". Current data will be replaced."))},confirmButton={TextButton(onClick={vm.restore()}){Text(vm.t("استبدال","Replace"))}},dismissButton={TextButton(onClick={vm.dismissRestore()}){Text(vm.t("إلغاء","Cancel"))}})}
+ vm.restorePreview?.let{p->AlertDialog(onDismissRequest={vm.dismissRestore()},title={Text(vm.t("استعادة النسخة المشفرة","Restore encrypted backup"))},text={Text(vm.t("تم التحقق من النسخة. الحسابات: ","Backup verified. Accounts: ")+p.accounts.size+vm.t("، الحركات: ",", transactions: ")+p.entries.size+vm.t(". اختر الدمج دون تكرار أو الاستبدال الكامل. التعارضات توقف الدمج.",". Merge without duplicates or replace all data. Conflicts stop the merge."))},confirmButton={Row{TextButton(onClick={vm.restore(true)}){Text(vm.t("دمج","Merge"))};TextButton(onClick={vm.restore(false)}){Text(vm.t("استبدال","Replace"))}}},dismissButton={TextButton(onClick={vm.dismissRestore()}){Text(vm.t("إلغاء","Cancel"))}})}
 }
 @Composable private fun SectionTitle(title:String,action:String?=null,onClick:()->Unit={}){
  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(title,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f));if(action!=null)TextButton(onClick=onClick){Text(action)}}
@@ -122,8 +134,8 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB}
   if(s.accounts.isEmpty())item{Empty(vm.t("أضف حسابك الأول","Add your first account"),vm.t("ابدأ برصيدك الحالي دون أي اتصال بنكي.","Start with your current balance. No bank connection."))}
   items(s.accounts.take(4),key={it.id}){AccountRow(vm,it)}
   item{SectionTitle(vm.t("آخر الحركات","Recent activity"),vm.t("عرض الكل","View all"),moves)}
-  if(s.entries.isEmpty())item{Empty(vm.t("لا توجد حركات","No transactions yet"),vm.t("سجل دخلك ومصروفاتك محليًا.","Record income and expenses locally."))}
-  items(s.entries.take(5),key={it.id}){EntryRow(vm,it)}
+  if(s.activeEntries.isEmpty())item{Empty(vm.t("لا توجد حركات","No transactions yet"),vm.t("سجل دخلك ومصروفاتك محليًا.","Record income and expenses locally."))}
+  items(s.activeEntries.take(5),key={it.id}){EntryRow(vm,it)}
   item{Surface(shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceVariant){Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Shield,null);Spacer(Modifier.width(12.dp));Text(vm.t("خزنة محلية مشفرة • لا إنترنت","Encrypted local vault • no Internet"),style=MaterialTheme.typography.bodyMedium)}}}
  }
 }
@@ -145,9 +157,9 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
  }
 }
 @Composable private fun EntryRow(vm:MaliViewModel,e:Entry){
- val income=e.kind==Kind.INCOME.name
- val out=e.kind==Kind.EXPENSE.name
- val kind=when(e.kind){"INCOME"->vm.t("دخل","Income");"EXPENSE"->vm.t("مصروف","Expense");"TRANSFER"->vm.t("تحويل","Transfer");else->vm.t("افتتاحي","Opening")}
+ val income=e.kind in listOf(Kind.INCOME.name,Kind.REFUND.name,Kind.FX_IN.name)
+ val out=e.kind in listOf(Kind.EXPENSE.name,Kind.FX_OUT.name)
+ val kind=when(e.kind){"INCOME"->vm.t("دخل","Income");"EXPENSE"->vm.t("مصروف","Expense");"TRANSFER","FX_OUT","FX_IN"->vm.t("تحويل","Transfer");"REFUND"->vm.t("استرداد","Refund");else->vm.t("افتتاحي","Opening")}
  val d=Instant.ofEpochMilli(e.date).atZone(ZoneId.systemDefault()).toLocalDate().toString()
  Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
   Surface(shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surfaceVariant){Icon(if(income)Icons.Default.SouthWest else if(out)Icons.Default.NorthEast else Icons.Default.SwapHoriz,null,Modifier.padding(12.dp).size(22.dp))}
@@ -159,7 +171,7 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
 @Composable private fun ActivityList(vm:MaliViewModel){
  var search by rememberSaveable{mutableStateOf("")}
  var filter by rememberSaveable{mutableStateOf("ALL")}
- val entries=vm.snapshot.entries.filter{(filter=="ALL"||it.kind==filter)&&(search.isBlank()||it.title.contains(search,true)||it.category.contains(search,true))}
+ val entries=vm.snapshot.activeEntries.filter{(filter=="ALL"||it.kind==filter)&&(search.isBlank()||it.title.contains(search,true)||it.category.contains(search,true))}
  LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,12.dp,18.dp,96.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
   item{OutlinedTextField(search,{search=it},modifier=Modifier.fillMaxWidth(),label={Text(vm.t("بحث","Search"))},singleLine=true,leadingIcon={Icon(Icons.Default.Search,null)})}
   item{Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("ALL" to vm.t("الكل","All"),"INCOME" to vm.t("دخل","Income"),"EXPENSE" to vm.t("مصروف","Expense"),"TRANSFER" to vm.t("تحويل","Transfer")).forEach{(v,l)->FilterChip(selected=filter==v,onClick={filter=v},label={Text(l)})}}}
@@ -177,7 +189,7 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
     Text(if(b.category=="*")vm.t("الميزانية الإجمالية","Overall budget")else b.category,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium)
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(vm.amount(used));Text(vm.amount(limit),color=MaterialTheme.colorScheme.onSurfaceVariant)}
     if(!vm.hidden)LinearProgressIndicator(progress={ratio},modifier=Modifier.fillMaxWidth(),color=if(used.minor>b.minor)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-    Text(if(vm.hidden)"••••" else if(used.minor>b.minor)vm.t("تم تجاوز الحد","Limit exceeded")else vm.t("المتبقي: ","Remaining: ")+Money(limit.currency,b.minor-used.minor).format(),style=MaterialTheme.typography.bodySmall)
+    Text(if(vm.hidden)"••••" else if(used.minor>b.minor)vm.t("تم تجاوز الحد","Limit exceeded")else vm.t("المتبقي: ","Remaining: ")+runCatching{Money(limit.currency,Math.subtractExact(b.minor,used.minor)).format()}.getOrDefault(vm.t("خارج النطاق","Out of range")),style=MaterialTheme.typography.bodySmall)
    }}
   }
   item{
@@ -198,6 +210,12 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
 @Composable private fun AccountDialog(vm:MaliViewModel,close:()->Unit){
  var name by remember{mutableStateOf("")};var opening by remember{mutableStateOf("")};var currency by remember{mutableStateOf("ILS")};var type by remember{mutableStateOf("BANK")}
  AlertDialog(onDismissRequest=close,title={Text(vm.t("حساب جديد","New account"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+  Text(vm.t("حسابات شائعة في فلسطين","Common accounts in Palestine"),style=MaterialTheme.typography.labelLarge)
+  Choice(listOf("BOP" to vm.t("بنك فلسطين","Bank of Palestine"),"JAWAL" to vm.t("جوال باي","Jawwal Pay"),"PALPAY" to vm.t("بال باي","PalPay")),when(name){vm.t("بنك فلسطين","Bank of Palestine")->"BOP";vm.t("جوال باي","Jawwal Pay")->"JAWAL";vm.t("بال باي","PalPay")->"PALPAY";else->""}){p->
+   name=when(p){"BOP"->vm.t("بنك فلسطين","Bank of Palestine");"JAWAL"->vm.t("جوال باي","Jawwal Pay");else->vm.t("بال باي","PalPay")}
+   type=if(p=="BOP")"BANK" else "WALLET"
+  }
+  Text(vm.t("اختر اسم مرسل SMS الفعلي لاحقًا من إدارة الرسائل.","Choose the actual SMS sender later in Bank SMS."),style=MaterialTheme.typography.bodySmall)
   OutlinedTextField(name,{name=it.take(100)},label={Text(vm.t("اسم الحساب","Account name"))},singleLine=true,modifier=Modifier.testTag("accountName"))
   Text(vm.t("العملة","Currency"));Choice(Currency.entries.map{it.name to it.name},currency){currency=it}
   Text(vm.t("النوع","Type"));Choice(listOf("BANK","WALLET","CASH","DEBT").map{it to typeLabel(vm,it)},type){type=it}
@@ -226,11 +244,18 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
   OutlinedTextField(value,{value=it.take(40)},label={Text(vm.t("الحد الشهري","Monthly limit"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true)
  }},confirmButton={TextButton(onClick={vm.addBudget(category.ifBlank{"*"},Currency.valueOf(currency),value);close()},enabled=value.isNotBlank()&&!vm.busy){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
 }
-@Composable private fun Settings(vm:MaliViewModel,lab:()->Unit,documentActive:(Boolean)->Unit){
+@Composable private fun Settings(vm:MaliViewModel,lab:()->Unit,bank:()->Unit,ledger:()->Unit,security:()->Unit,documentActive:(Boolean)->Unit){
  var pass by remember{mutableStateOf("")};var action by remember{mutableStateOf("")}
+ var reminderPending by remember{mutableIntStateOf(0)}
+ val reminderPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)vm.updateBackupReminder(reminderPending)}
+ val context=androidx.compose.ui.platform.LocalContext.current
  val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->documentActive(false);if(uri!=null)vm.export(uri,pass);pass="";action=""}
  val import=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->documentActive(false);if(uri!=null)vm.import(uri,pass);pass="";action=""}
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+  SectionTitle(vm.t("الرسائل البنكية","Bank SMS"))
+  Button(onClick=bank,modifier=Modifier.fillMaxWidth().testTag("bankSms")){Icon(Icons.Default.Message,null);Spacer(Modifier.width(8.dp));Text(vm.t("إدارة الرسائل والمراجعات","Bank messages and review"))}
+  OutlinedButton(onClick=ledger,modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Calculate,null);Spacer(Modifier.width(8.dp));Text(vm.t("المحاسبة المتقدمة","Advanced ledger"))}
+  OutlinedButton(onClick=security,modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Shield,null);Spacer(Modifier.width(8.dp));Text(vm.t("الأمان والخصوصية","Security & privacy"))}
   SectionTitle(vm.t("التجربة","Explore"))
   FilledTonalButton(onClick=lab,modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Message,null);Spacer(Modifier.width(8.dp));Text(vm.t("مختبر الرسائل التجريبية","Synthetic SMS lab"))}
   Text(vm.t("المظهر","Appearance"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
@@ -238,13 +263,16 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
   Choice(listOf("emerald" to vm.t("زمردي","Emerald"),"navy" to vm.t("كحلي","Navy"),"plum" to vm.t("بنفسجي","Plum")),vm.palette){vm.changePalette(it)}
   OutlinedButton(onClick={vm.setLanguage()},modifier=Modifier.fillMaxWidth()){Text(if(vm.arabic)"English" else "العربية")}
   HorizontalDivider();SectionTitle(vm.t("نسخ احتياطي","Backup"))
-  Text(vm.t("ملف محلي مشفر بكلمة مرور. الاستعادة الحالية تستبدل البيانات بعد المعاينة.","Local password-encrypted file. Restore replaces data after preview."),style=MaterialTheme.typography.bodySmall)
+  Text(vm.t("ملف محلي مشفر بكلمة مرور. يمكن الدمج أو الاستبدال بعد المعاينة.","Local password-encrypted file. Merge or replace after preview."),style=MaterialTheme.typography.bodySmall)
   Button(onClick={action="export"},modifier=Modifier.fillMaxWidth(),enabled=!vm.busy){Text(vm.t("تصدير نسخة مشفرة","Export encrypted backup"))}
   OutlinedButton(onClick={action="import"},modifier=Modifier.fillMaxWidth(),enabled=!vm.busy){Text(vm.t("استعادة نسخة","Restore backup"))}
+  Text(vm.t("تذكير النسخ الاحتياطي (التصدير يدوي فقط)","Backup reminder (manual export only)"),style=MaterialTheme.typography.titleSmall)
+  Choice(listOf("0" to vm.t("إيقاف","Off"),"7" to vm.t("أسبوع","Weekly"),"14" to vm.t("أسبوعان","2 weeks"),"30" to vm.t("شهري","Monthly")),vm.backupReminderDays.toString()){v->val days=v.toInt();if(days>0&&android.os.Build.VERSION.SDK_INT>=33&&context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){reminderPending=days;reminderPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}else vm.updateBackupReminder(days)}
+  Text(vm.t("اختر مجلدًا محليًا في منتقي الملفات؛ اختيار مزود سحابي قد يزامن الملف خارج مالي.","Choose a local folder in the system picker; cloud providers may sync the file outside Mali."),style=MaterialTheme.typography.bodySmall)
   HorizontalDivider();Text(vm.t("الخصوصية","Privacy"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
-  Text(vm.t("لقطات الشاشة معطلة. قفل عند مغادرة التطبيق. لا يوجد إذن إنترنت أو SMS في هذه النسخة.","Screenshots disabled. Locks on exit. No Internet or SMS permission in this preview."))
+  Text(vm.t("لقطات الشاشة معطلة. قفل عند مغادرة التطبيق. لا يوجد إذن إنترنت. قراءة الرسائل اختيارية.","Screenshots disabled. Locks on exit. No Internet permission. SMS is opt-in."))
   OutlinedButton(onClick={vm.lock()},modifier=Modifier.fillMaxWidth()){Text(vm.t("قفل الخزنة الآن","Lock vault now"))}
-  Text("MALI 1.0.0 • Preview",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+  Text("MALI 1.1.0 • Preview",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
  }
  if(action.isNotBlank())AlertDialog(onDismissRequest={action="";pass=""},title={Text(vm.t("كلمة مرور النسخة","Backup password"))},text={OutlinedTextField(pass,{pass=it.take(128)},label={Text(vm.t("6 أحرف على الأقل","At least 6 characters"))},visualTransformation=PasswordVisualTransformation(),singleLine=true)},confirmButton={TextButton(onClick={val selected=action;action="";documentActive(true);if(selected=="export")export.launch("Mali-backup.mali")else import.launch(arrayOf("application/octet-stream","*/*"))},enabled=pass.length>=6){Text(vm.t("متابعة","Continue"))}},dismissButton={TextButton(onClick={action="";pass=""}){Text(vm.t("إلغاء","Cancel"))}})
 }

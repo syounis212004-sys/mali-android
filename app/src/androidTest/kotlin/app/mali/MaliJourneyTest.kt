@@ -15,12 +15,25 @@ class MaliJourneyTest{
   val ctx=InstrumentationRegistry.getInstrumentation().targetContext
   val info=ctx.packageManager.getPackageInfo(ctx.packageName,PackageManager.GET_PERMISSIONS)
   val permissions=info.requestedPermissions.orEmpty().toSet()
-  assertFalse("android.permission.INTERNET" in permissions);assertFalse("android.permission.ACCESS_NETWORK_STATE" in permissions);assertFalse("android.permission.READ_SMS" in permissions)
+  assertFalse("android.permission.INTERNET" in permissions);assertFalse("android.permission.ACCESS_NETWORK_STATE" in permissions);assertTrue("android.permission.READ_SMS" in permissions);assertTrue("android.permission.RECEIVE_SMS" in permissions);assertEquals(PackageManager.PERMISSION_DENIED,ctx.checkSelfPermission("android.permission.READ_SMS"));assertEquals(PackageManager.PERMISSION_DENIED,ctx.checkSelfPermission("android.permission.RECEIVE_SMS"))
   rule.onNodeWithTag("pin").assertExists()
   rule.onNodeWithTag("pin").performTextInput("123456")
   if(rule.onAllNodesWithTag("confirmPin").fetchSemanticsNodes().isNotEmpty())rule.onNodeWithTag("confirmPin").performTextInput("123456")
   rule.onNodeWithTag("unlock").performClick()
   rule.waitUntil(30000){rule.onAllNodesWithTag("eye").fetchSemanticsNodes().isNotEmpty()}
   rule.onNodeWithTag("eye").assertExists()
+  // Suggested senders must not grant SMS permissions or create approved mappings on selection.
+  rule.onNodeWithText("المزيد").performClick()
+  rule.onNodeWithTag("bankSms").performClick()
+  rule.onNodeWithTag("senderPreset-BOP").performClick()
+  rule.onNodeWithTag("senderAddress").assertTextContains("BOP")
+  rule.onNodeWithTag("senderAuto").assertIsOff()
+  rule.onNodeWithText("إلغاء").performClick()
+  rule.onNodeWithTag("senderPreset-Jawwal Pay").performClick()
+  rule.onNodeWithTag("senderAddress").assertTextContains("Jawwal Pay")
+  rule.onNodeWithTag("senderAuto").assertIsOff()
+  rule.onNodeWithText("إلغاء").performClick()
+  assertEquals(PackageManager.PERMISSION_DENIED,ctx.checkSelfPermission("android.permission.READ_SMS"))
+  assertEquals(PackageManager.PERMISSION_DENIED,ctx.checkSelfPermission("android.permission.RECEIVE_SMS"))
  }
 }

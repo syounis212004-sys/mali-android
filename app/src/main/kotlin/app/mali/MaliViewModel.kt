@@ -15,6 +15,25 @@ import kotlinx.coroutines.*
 class MaliViewModel(app:Application):AndroidViewModel(app){
  private val prefs=app.getSharedPreferences("display",0)
  private val vault=Vault(app)
+ private val inbox=BankInbox(app)
+ var biometricEnabled by mutableStateOf(BiometricVault(app).configured());private set
+ var recoveryReady by mutableStateOf(vault.hasRecovery());private set
+ var recoveryToken by mutableStateOf<String?>(null);private set
+ var lockDelaySeconds by mutableStateOf(prefs.getInt("lockDelay",0));private set
+ var screenshotsAllowed by mutableStateOf(prefs.getBoolean("screenshots",false));private set
+ var trashDays by mutableStateOf(prefs.getInt("trashDays",30));private set
+ var smsNotices by mutableStateOf(prefs.getBoolean("smsNotices",false));private set
+ var publicNotices by mutableStateOf(prefs.getBoolean("publicNotices",false));private set
+ var reviewNotices by mutableStateOf(prefs.getBoolean("reviewNotices",false));private set
+ var budgetNotices by mutableStateOf(prefs.getBoolean("budgetNotices",false));private set
+ var debtNotices by mutableStateOf(prefs.getBoolean("debtNotices",false));private set
+ private var inboxKey:java.security.PrivateKey?=null
+ private var restoreSettings:org.json.JSONObject?=null
+ var backupReminderDays by mutableStateOf(prefs.getInt("backupReminderDays",0));private set
+ var smsEnabled by mutableStateOf(prefs.getBoolean("smsEnabled",false));private set
+ var availableSenders by mutableStateOf<List<String>>(emptyList());private set
+ var importPreview by mutableStateOf<SmsImport.Batch?>(null);private set
+ var retentionDays by mutableStateOf(prefs.getInt("retentionDays",90));private set
  private var db:MaliDatabase?=null
  private var repo:JournalRepository?=null
  private var lockAfterWork=false
@@ -54,24 +73,151 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   if(!configured&&pin!=confirm){message=t("الرمزان غير متطابقين","PINs do not match");return}
   if(vault.waitSeconds()>0){message=t("انتظر قبل المحاولة مجددًا","Wait before retrying");return}
   perform{
-   val opened=withContext(Dispatchers.IO){
-    val chars=pin.toCharArray()
-    val raw=try{if(vault.configured())vault.unlock(chars) else vault.setup(chars)}finally{chars.fill('\u0000')}
-    var database:MaliDatabase?=null
-    try{
-     val d=MaliDatabase.open(getApplication(),raw);database=d
-     val r=JournalRepository(d);Triple(d,r,r.snapshot())
-    }catch(e:Exception){database?.close();throw e}finally{raw.fill(0)}
-   }
-   db=opened.first;repo=opened.second;snapshot=opened.third;configured=true;locked=false
+   val raw=withContext(Dispatchers.IO){val chars=pin.toCharArray();try{if(vault.configured())vault.unlock(chars)else vault.setup(chars)}finally{chars.fill('\u0000')}}
+   openRaw(raw)
   }
  }
+ private suspend fun openRaw(raw:ByteArray){
+  val opened=withContext(Dispatchers.IO){
+   var database:MaliDatabase?=null
+   try{
+    val d=MaliDatabase.open(getApplication(),raw);database=d
+    val r=JournalRepository(d);inboxKey=inbox.open(raw);Triple(d,r,r.snapshot())
+   }catch(e:Exception){database?.close();throw e}finally{raw.fill(0)}
+  }
+  db=opened.first;repo=opened.second;snapshot=opened.third;configured=true;locked=false
+  syncInboxConfig();drainInboxInternal()
+  withContext(Dispatchers.IO){LedgerExtras(checkNotNull(db)).purgeExpired(System.currentTimeMillis()-trashDays.toLong()*86400000L)};refresh()
+ }
+ fun unlockBiometric(raw:ByteArray){if(!locked||busy){raw.fill(0);return};perform{openRaw(raw)}}
+ fun recover(token:String,pin:String,confirm:String){
+  if(!locked||pin!=confirm)return
+  perform{
+   val raw=withContext(Dispatchers.IO){val chars=pin.toCharArray();try{vault.recover(token,chars)}finally{chars.fill('\u0000')}}
+   openRaw(raw)
+  }
+ }
+ fun generateRecovery(pin:String){if(!locked)perform{
+  recoveryToken=withContext(Dispatchers.IO){val chars=pin.toCharArray();try{vault.createRecovery(chars)}finally{chars.fill('\u0000')}}
+  recoveryReady=true
+ }}
+ fun dismissRecovery(){recoveryToken=null}
+ fun updateBiometricEnabled(enabled:Boolean){biometricEnabled=enabled}
+ fun securityMessage(ar:String,en:String){message=t(ar,en)}
+ fun setLockDelay(seconds:Int){require(seconds in setOf(0,30,60,300));lockDelaySeconds=seconds;prefs.edit().putInt("lockDelay",seconds).apply()}
+ fun setScreenshots(allowed:Boolean){screenshotsAllowed=allowed;prefs.edit().putBoolean("screenshots",allowed).apply()}
+ fun updateTrashDays(days:Int){if(!locked)perform{require(days in 1..365);trashDays=days;prefs.edit().putInt("trashDays",days).apply();withContext(Dispatchers.IO){LedgerExtras(checkNotNull(db)).purgeExpired(System.currentTimeMillis()-days.toLong()*86400000L)};refresh()}}
+ fun setNotice(key:String,value:Boolean){
+  when(key){"smsNotices"->smsNotices=value;"reviewNotices"->reviewNotices=value;"publicNotices"->publicNotices=value;"budgetNotices"->budgetNotices=value;"debtNotices"->debtNotices=value;else->return}
+  prefs.edit().putBoolean(key,value).apply()
+ }
+ fun eraseVault(pin:String){
+  if(locked)return
+  perform{
+   val ctx=getApplication<Application>()
+   withContext(Dispatchers.IO){val chars=pin.toCharArray();val raw=try{vault.unlock(chars)}finally{chars.fill('\u0000')};raw.fill(0);inbox.configure(false,emptySet())}
+   locked=true;snapshot=Snapshot();inboxKey=null;importPreview=null;restorePreview=null;availableSenders=emptyList();recoveryToken=null
+   db?.close();db=null;repo=null
+   withContext(Dispatchers.IO){
+    BackupReminder.schedule(ctx,0);vault.destroy();BiometricVault(ctx).disable()
+    check(ctx.deleteDatabase("mali.db")||!ctx.getDatabasePath("mali.db").exists())
+    check(ctx.noBackupFilesDir.resolve("bank-inbox-v1").deleteRecursively()||!ctx.noBackupFilesDir.resolve("bank-inbox-v1").exists())
+    java.security.KeyStore.getInstance("AndroidKeyStore").apply{load(null);deleteEntry("mali-sms-allow-bank-inbox-v1")}
+    prefs.edit().clear().commit()
+   }
+   configured=false;biometricEnabled=false;recoveryReady=false;smsEnabled=false;hidden=true;lockDelaySeconds=0;screenshotsAllowed=false;smsNotices=false;reviewNotices=false;publicNotices=false;budgetNotices=false;debtNotices=false;backupReminderDays=0;arabic=true;theme="system";palette="emerald";retentionDays=90;trashDays=30;restoreSettings=null;labHistory=emptyList();labResult=null;labKeys.clear();labSender="";labBody=""
+  }
+ }
+
  fun lock(){
   if(busy){lockAfterWork=true;return}
-  locked=true;snapshot=Snapshot();labHistory=emptyList();labResult=null;labKeys.clear();labBody="";labSender="";restorePreview=null;message=""
-  db?.close();db=null;repo=null;configured=vault.configured()
+  locked=true;recoveryToken=null;snapshot=Snapshot();labHistory=emptyList();labResult=null;labKeys.clear();labBody="";labSender="";restorePreview=null;restoreSettings=null;message=""
+  inboxKey=null;availableSenders=emptyList();importPreview=null;db?.close();db=null;repo=null;configured=vault.configured()
  }
  private suspend fun refresh(){snapshot=withContext(Dispatchers.IO){checkNotNull(repo).snapshot()}}
+ private suspend fun syncInboxConfig()=withContext(Dispatchers.IO){inbox.configure(smsEnabled,snapshot.senders.map{BankParser.sender(it.address)}.toSet())}
+ fun updateSmsEnabled(enabled:Boolean){
+  if(locked)return
+  perform{smsEnabled=enabled;prefs.edit().putBoolean("smsEnabled",enabled).apply();syncInboxConfig();if(enabled)drainInboxInternal()}
+ }
+ fun loadSenders(){if(!locked)perform{availableSenders=withContext(Dispatchers.IO){SmsImport.senders(getApplication())}}}
+ fun saveSender(address:String,accountId:String?,suffix:String,auto:Boolean){
+  if(locked)return
+  perform{
+   val normalized=BankParser.sender(address);require(normalized.length in 1..90&&(suffix.isBlank()||suffix.matches(Regex("[0-9]{4}"))))
+   withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).sender(BankSender(normalized+if(suffix.isBlank())"" else "#"+suffix,address.trim(),accountId,suffix.ifBlank{null},auto))}
+   refresh();syncInboxConfig()
+  }
+ }
+ fun createBankAccount(e:BankEvent,name:String,type:String){
+  if(locked)return
+  perform{
+   val parsed=e.body?.let(BankParser::parse) as? BankResult.Candidate?:error("Missing amount")
+   val a=Account(id(),name.trim(),parsed.amount.currency.name,type)
+   val suffix=parsed.suffix
+   val sender=snapshot.senders.firstOrNull{BankParser.sender(it.address)==e.sender}?.address?:e.sender
+   val normalized=BankParser.sender(sender)
+   val mapping=BankSender(normalized+if(suffix==null)"" else "#"+suffix,sender,a.id,suffix,false)
+   withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).createMappedAccount(a,mapping)}
+   refresh();syncInboxConfig()
+  }
+ }
+ fun confirmBankPair(pair:BankPair,learn:Boolean){if(!locked)perform{
+  val ok=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirmPair(pair,learn)}
+  refresh();message=if(ok)t("تم تسجيل التحويل الداخلي مرة واحدة","Internal transfer recorded once")else t("التحويل يحتاج مراجعة إضافية","Transfer needs further review")
+ }}
+ fun confirmExternalTransfer(e:BankEvent,account:Account,category:String,opening:Boolean){if(!locked)perform{
+  val p=e.body?.let(BankParser::parse) as? BankResult.Candidate?:error("Missing transfer")
+  require(p.transfer&&!p.refund)
+  val posted=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirm(e,account,p.amount,p.income,p.merchant.ifBlank{t("تحويل خارجي","External transfer")},category,false,opening,true)}
+  refresh();message=if(posted)t("تم تسجيل التحويل الخارجي","External transfer recorded")else t("تكرار أو تعارض — لم تسجل حركة","Duplicate or conflict — not posted")
+ }}
+ fun confirmBankRefund(e:BankEvent,original:Entry){if(!locked)perform{
+  val parsed=e.body?.let(BankParser::parse) as? BankResult.Candidate?:error("Missing refund")
+  val ok=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirmRefund(e,original,parsed.amount)}
+  refresh();message=if(ok)t("تم ربط الاسترداد بالمصروف","Refund linked to original expense")else t("الاسترداد يحتاج مراجعة","Refund needs review")
+ }}
+ fun removeSender(s:BankSender){if(!locked)perform{withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).removeSender(s.id)};refresh();syncInboxConfig()}}
+ fun previewImport(date:String){
+  if(locked||!smsEnabled)return
+  perform{val from=LocalDate.parse(date).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();importPreview=withContext(Dispatchers.IO){SmsImport.messages(getApplication(),snapshot.senders.map{it.address}.toSet(),from)}}
+ }
+ fun cancelImport(){importPreview=null}
+ fun applyImport(){val batch=importPreview?:return;if(!locked)perform{
+  withContext(Dispatchers.IO){val e=BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db)));batch.messages.forEach{e.accept(it)}}
+  importPreview=null;refresh();if(snapshot.sms.any{it.status=="REVIEW"})BankNotices.review(getApplication());message=t("اكتمل استيراد الرسائل المحددة","Selected messages imported")
+ }}
+ private suspend fun drainInboxInternal(force:Boolean=false){
+  if(!smsEnabled&&!force)return
+  val previousReviews=snapshot.sms.count{it.status=="REVIEW"}
+  val key=inboxKey?:return
+  var failures=0
+  withContext(Dispatchers.IO){
+   val bank=BankRepository(checkNotNull(db));val engine=BankEngine(checkNotNull(repo),bank)
+   for(file in inbox.pending()){
+    try{engine.accept(inbox.read(file,key));inbox.acknowledge(file)}catch(e:CancellationException){throw e}catch(_:Exception){failures++}
+   }
+   bank.expire(System.currentTimeMillis()-retentionDays.toLong()*86400000L)
+  }
+  refresh();if(snapshot.sms.count{it.status=="REVIEW"}>previousReviews)BankNotices.review(getApplication());if(failures>0)message=t("بعض الرسائل ما زالت محفوظة لإعادة المحاولة","Some encrypted messages remain for retry")
+ }
+ fun syncSms(){if(!locked&&!busy)perform{drainInboxInternal()}}
+ fun processCapturedSms(){if(!locked&&!busy)perform{drainInboxInternal(true)}}
+ fun confirmBank(e:BankEvent,account:Account,amount:String,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false){
+  if(locked)return
+  perform{
+   val value=Money.parse(amount,Currency.valueOf(account.currency))
+   val posted=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirm(e,account,value,income,title,category,learn,opening)}
+   refresh();message=if(posted)t("تم تسجيل الحركة","Transaction posted")else t("مرجع مكرر أو متعارض — لم تسجل حركة","Duplicate or conflicting reference — no transaction posted")
+  }
+ }
+ fun ignoreBank(e:BankEvent,learn:Boolean){if(!locked)perform{
+  withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).ignore(e.id,if(learn&&e.body!=null)IgnoreRule(BankParser.template(e.sender,checkNotNull(e.body)),t("نمط بنكي","Bank pattern"))else null)}
+  refresh()
+ }}
+ fun redactBank(e:BankEvent){if(!locked)perform{withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).redact(e.id)};refresh()}}
+ fun removeTemplate(r:BankTemplate){if(!locked)perform{withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).removeTemplate(r.id)};refresh()}}
+ fun setRetention(days:Int){if(!locked)perform{require(days in 1..3650);retentionDays=days;prefs.edit().putInt("retentionDays",days).apply();withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).expire(System.currentTimeMillis()-days.toLong()*86400000L)};refresh()}}
  fun addAccount(name:String,currency:Currency,type:String,opening:String){
   if(locked)return
   perform{
@@ -96,9 +242,18 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    withContext(Dispatchers.IO){checkNotNull(repo).budget(b)};refresh()
   }
  }
- fun monthEntries()=snapshot.entries.filter{Instant.ofEpochMilli(it.date).atZone(ZoneId.systemDefault()).toLocalDate().let{YearMonth.from(it)==YearMonth.now()}}
+ fun monthEntries()=snapshot.activeEntries.filter{Instant.ofEpochMilli(it.date).atZone(ZoneId.systemDefault()).toLocalDate().let{YearMonth.from(it)==YearMonth.now()}}
  fun monthlyTotal(kind:Kind,c:Currency)=app.mali.ledger.Ledger.total(kind,c,monthEntries().map{it.journal()})
- fun budgetSpent(b:Budget)=app.mali.ledger.Ledger.total(Kind.EXPENSE,Currency.valueOf(b.currency),monthEntries().filter{b.category=="*"||it.category==b.category}.map{it.journal()})
+ fun budgetSpent(b:Budget):Money{
+  val c=Currency.valueOf(b.currency)
+  if(b.category=="*")return app.mali.ledger.Ledger.total(Kind.EXPENSE,c,monthEntries().map{it.journal()})
+  return monthEntries().filter{it.currency==b.currency&&it.kind in listOf("EXPENSE","REFUND")}.fold(Money(c,0)){sum,e->
+   val parts=snapshot.splits.filter{it.entryId==e.id}
+   val minor=if(parts.isNotEmpty())parts.filter{it.category==b.category}.fold(0L){a,p->Math.addExact(a,p.minor)}else if(e.category==b.category)e.minor else 0L
+   sum+Money(c,if(e.kind=="REFUND")-minor else minor)
+  }
+ }
+ fun advanced(action:suspend (LedgerExtras)->Unit){if(!locked)perform{withContext(Dispatchers.IO){action(LedgerExtras(checkNotNull(db)))};refresh()}}
  fun parseDemo(sender:String,allowed:String,body:String){
   if(locked)return
   labSender=sender;labBody=body
@@ -116,35 +271,47 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   perform{withContext(Dispatchers.IO){checkNotNull(repo).rule(rule)};refresh();labResult=ParseResult.Ignored;labBody=""}
  }
  fun removeRule(r:IgnoreRule){perform{withContext(Dispatchers.IO){checkNotNull(repo).removeRule(r.id)};refresh()}}
+ fun updateBackupReminder(days:Int){require(days in setOf(0,7,14,30));backupReminderDays=days;prefs.edit().putInt("backupReminderDays",days).apply();BackupReminder.schedule(getApplication(),days)}
+ private fun portableSettings()=org.json.JSONObject().put("arabic",arabic).put("theme",theme).put("palette",palette).put("hidden",hidden).put("lockDelay",lockDelaySeconds).put("screenshots",screenshotsAllowed).put("trashDays",trashDays).put("retentionDays",retentionDays).put("smsNotices",smsNotices).put("reviewNotices",reviewNotices).put("publicNotices",publicNotices).put("budgetNotices",budgetNotices).put("debtNotices",debtNotices).put("backupReminderDays",backupReminderDays)
+ private fun restorePortableSettings(j:org.json.JSONObject){
+  arabic=j.optBoolean("arabic",arabic);theme=j.optString("theme",theme).takeIf{it in setOf("system","light","dark")}?:theme;palette=j.optString("palette",palette).takeIf{it in setOf("emerald","navy","plum")}?:palette;hidden=j.optBoolean("hidden",hidden)
+  lockDelaySeconds=j.optInt("lockDelay",lockDelaySeconds).takeIf{it in setOf(0,30,60,300)}?:lockDelaySeconds;screenshotsAllowed=j.optBoolean("screenshots",screenshotsAllowed);trashDays=j.optInt("trashDays",trashDays).coerceIn(1,365);retentionDays=j.optInt("retentionDays",retentionDays).coerceIn(1,3650)
+  smsNotices=j.optBoolean("smsNotices",smsNotices);reviewNotices=j.optBoolean("reviewNotices",reviewNotices);publicNotices=j.optBoolean("publicNotices",publicNotices);budgetNotices=j.optBoolean("budgetNotices",budgetNotices);debtNotices=j.optBoolean("debtNotices",debtNotices)
+  prefs.edit().putBoolean("arabic",arabic).putString("theme",theme).putString("palette",palette).putBoolean("hidden",hidden).putInt("lockDelay",lockDelaySeconds).putBoolean("screenshots",screenshotsAllowed).putInt("trashDays",trashDays).putInt("retentionDays",retentionDays).putBoolean("smsNotices",smsNotices).putBoolean("reviewNotices",reviewNotices).putBoolean("publicNotices",publicNotices).putBoolean("budgetNotices",budgetNotices).putBoolean("debtNotices",debtNotices).apply()
+  updateBackupReminder(j.optInt("backupReminderDays",backupReminderDays).takeIf{it in setOf(0,7,14,30)}?:backupReminderDays)
+ }
  fun export(uri:Uri,password:String){
   if(locked)return
   perform{
+   if(withContext(Dispatchers.IO){inbox.pending().isNotEmpty()}){message=t("عالج صندوق الوارد المشفر قبل النسخ الاحتياطي","Process the encrypted inbox before backing up");return@perform}
+   val settings=portableSettings()
    withContext(Dispatchers.IO){
-    val chars=password.toCharArray();val raw=BackupCodec.encode(checkNotNull(repo).snapshot())
+    val chars=password.toCharArray();val raw=BackupCodec.encode(checkNotNull(repo).snapshot(),settings)
     val encrypted=try{SealedFile.encrypt(raw,chars)}finally{chars.fill('\u0000');raw.fill(0)}
     val resolver=getApplication<Application>().contentResolver
     checkNotNull(resolver.openOutputStream(uri,"wt")).use{it.write(encrypted)}
-   };message=t("تم تصدير النسخة المشفرة","Encrypted backup exported")
+   };BackupReminder.schedule(getApplication(),backupReminderDays);message=t("تم تصدير النسخة المشفرة","Encrypted backup exported")
   }
  }
  fun import(uri:Uri,password:String){
   if(locked)return
   perform{
-   restorePreview=withContext(Dispatchers.IO){
+   val bundle=withContext(Dispatchers.IO){
     val resolver=getApplication<Application>().contentResolver
     val bytes=checkNotNull(resolver.openInputStream(uri)).use{stream->
      val output=java.io.ByteArrayOutputStream();val buffer=ByteArray(8192);var total=0
      while(true){val n=stream.read(buffer);if(n<0)break;total+=n;require(total<=SealedFile.maxPlain+49);output.write(buffer,0,n)};output.toByteArray()
     }
     val chars=password.toCharArray();val raw=try{SealedFile.decrypt(bytes,chars)}finally{chars.fill('\u0000')}
-    try{BackupCodec.decode(raw)}finally{raw.fill(0)}
+    try{BackupCodec.decode(raw) to BackupCodec.settings(raw)}finally{raw.fill(0)}
    }
+   restorePreview=bundle.first;restoreSettings=bundle.second
   }
  }
- fun dismissRestore(){restorePreview=null}
- fun restore(){
+ fun dismissRestore(){restorePreview=null;restoreSettings=null}
+ fun restore(merge:Boolean=false){
   val preview=restorePreview?:return
-  perform{withContext(Dispatchers.IO){checkNotNull(repo).replace(preview)};restorePreview=null;refresh();message=t("تمت الاستعادة","Backup restored")}
+  perform{withContext(Dispatchers.IO){if(merge)checkNotNull(repo).merge(preview)else checkNotNull(repo).replace(preview)};restorePreview=null;if(!merge)restoreSettings?.let(::restorePortableSettings);restoreSettings=null;refresh();syncInboxConfig();message=t("تمت الاستعادة","Backup restored")}
  }
  override fun onCleared(){db?.close();super.onCleared()}
 }

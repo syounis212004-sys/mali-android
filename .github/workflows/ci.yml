@@ -69,6 +69,9 @@ jobs:
           done
       - run: test -f gradlew && test -f app/build.gradle.kts && chmod +x gradlew
       - run: ./gradlew lintDebug --stacktrace
+      - name: Print complete lint reports on failure
+        if: failure()
+        run: find app/build core/database/build -name lint-results-debug.txt -type f -print -exec cat {} \;
   emulator:
     name: mali-emulator-api-${{ matrix.api }}
     runs-on: ubuntu-24.04

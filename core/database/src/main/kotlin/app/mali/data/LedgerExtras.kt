@@ -1,0 +1,126 @@
+package app.mali.data
+import androidx.room.*
+import app.mali.money.*
+import app.mali.ledger.Kind
+import java.math.BigDecimal
+import java.math.BigInteger
+import java.math.RoundingMode
+import java.time.LocalDate
+import java.util.UUID
+import org.json.JSONObject
+@Entity(tableName="finance_categories")
+data class FinanceCategory(@PrimaryKey val id:String,val name:String,val parentId:String?)
+@Entity(tableName="fx_quotes")
+data class FxQuote(@PrimaryKey val id:String,val base:String,val counter:String,val day:String,val rate:String)
+@Entity(tableName="quick_entries")
+data class QuickEntry(@PrimaryKey val id:String,val name:String,val accountId:String,val kind:String,val minor:Long,val category:String)
+@Entity(tableName="expense_splits",indices=[Index("entryId")])
+data class ExpenseSplit(@PrimaryKey val id:String,val entryId:String,val category:String,val minor:Long)
+@Entity(tableName="entry_revisions",indices=[Index("entryId")])
+data class EntryRevision(@PrimaryKey val id:String,val entryId:String,val previous:String,val date:Long,val action:String)
+object EntryJson{
+ fun encode(e:Entry)=JSONObject().put("id",e.id).put("account",e.accountId).put("other",e.otherId?:JSONObject.NULL).put("kind",e.kind).put("currency",e.currency).put("minor",e.minor.toString()).put("title",e.title).put("category",e.category).put("date",e.date.toString()).put("source",e.source?:JSONObject.NULL).put("group",e.groupId?:JSONObject.NULL).put("related",e.relatedId?:JSONObject.NULL).put("deleted",e.deletedAt?.toString()?:JSONObject.NULL).put("notes",e.notes)
+ private fun opt(o:JSONObject,k:String)=if(o.isNull(k))null else o.getString(k)
+ fun decode(o:JSONObject)=Entry(o.getString("id"),o.getString("account"),opt(o,"other"),o.getString("kind"),o.getString("currency"),o.getString("minor").toLong(),o.getString("title"),o.getString("category"),o.getString("date").toLong(),opt(o,"source"),opt(o,"group"),opt(o,"related"),opt(o,"deleted")?.toLong(),o.optString("notes",""))
+}
+class LedgerExtras(private val db:MaliDatabase){
+ private val dao=db.dao()
+ private val repo=JournalRepository(db)
+ private fun id()=UUID.randomUUID().toString()
+ suspend fun transfer(from:Account,to:Account,amount:Money,received:Money,fee:Money?,title:String)=db.withTransaction{
+  require(from.id!=to.id&&from.currency!=to.currency&&amount.currency.name==from.currency&&received.currency.name==to.currency&&amount.minor>0&&received.minor>0)
+  require(fee==null||(fee.currency==amount.currency&&fee.minor>0))
+  val group=id();val now=System.currentTimeMillis()
+  check(repo.post(Entry(id(),from.id,null,Kind.FX_OUT.name,from.currency,amount.minor,title,"",now,groupId=group)))
+  check(repo.post(Entry(id(),to.id,null,Kind.FX_IN.name,to.currency,received.minor,title,"",now,groupId=group)))
+  if(fee!=null)check(repo.post(Entry(id(),from.id,null,Kind.EXPENSE.name,from.currency,fee.minor,"Transfer fee","Bank fees",now,groupId=group)))
+ }
+ suspend fun refund(originalId:String,amount:Money,title:String)=db.withTransaction{
+  val s=repo.snapshot();val original=s.activeEntries.single{it.id==originalId}
+  require(original.kind==Kind.EXPENSE.name&&original.groupId==null&&original.currency==amount.currency.name&&amount.minor>0&&s.splits.none{it.entryId==originalId})
+  val used=s.activeEntries.filter{it.kind==Kind.REFUND.name&&it.relatedId==originalId}.fold(BigInteger.ZERO){a,e->a+BigInteger.valueOf(e.minor)}
+  require(used+BigInteger.valueOf(amount.minor)<=BigInteger.valueOf(original.minor))
+  check(repo.post(Entry(id(),original.accountId,null,Kind.REFUND.name,original.currency,amount.minor,title,original.category,System.currentTimeMillis(),relatedId=originalId)))
+ }
+ suspend fun category(name:String,parent:String?)=db.withTransaction{
+  val s=repo.snapshot();require(name.trim().length in 1..100&&(parent==null||s.categories.any{it.id==parent&&it.parentId==null}))
+  require(s.categories.none{it.name.equals(name.trim(),true)&&it.parentId==parent})
+  dao.putCategory(FinanceCategory(id(),name.trim(),parent))
+ }
+ suspend fun rate(base:Currency,counter:Currency,day:String,value:String)=db.withTransaction{
+  val quote=FxQuote(base.name+":"+counter.name+":"+day,base.name,counter.name,day,value)
+  validateRate(quote);dao.putRate(quote)
+ }
+ suspend fun quick(name:String,a:Account,kind:Kind,amount:Money,category:String)=db.withTransaction{
+  require(name.length in 1..100&&kind in setOf(Kind.INCOME,Kind.EXPENSE)&&amount.minor>0&&amount.currency.name==a.currency)
+  require(dao.accounts().any{it.id==a.id});dao.putQuick(QuickEntry(id(),name,a.id,kind.name,amount.minor,category.take(100)))
+ }
+ suspend fun useQuick(q:QuickEntry)=db.withTransaction{
+  val a=dao.accounts().single{it.id==q.accountId};check(repo.post(Entry(id(),a.id,null,q.kind,a.currency,q.minor,q.name,q.category,System.currentTimeMillis())))
+ }
+ suspend fun split(entryId:String,parts:List<Pair<String,Long>>)=db.withTransaction{
+  val s=repo.snapshot();val e=s.activeEntries.single{it.id==entryId}
+  require(e.kind==Kind.EXPENSE.name&&s.activeEntries.none{it.relatedId==e.id}&&parts.size in 2..20&&parts.all{it.first.length in 1..100&&it.second>0})
+  require(parts.fold(BigInteger.ZERO){a,p->a+BigInteger.valueOf(p.second)}==BigInteger.valueOf(e.minor))
+  dao.clearEntrySplits(entryId);parts.forEach{dao.insertSplit(ExpenseSplit(id(),entryId,it.first,it.second))}
+ }
+ private fun editable(s:Snapshot,e:Entry){require(canTrash(s,e)){"Linked transactions cannot be deleted separately"}}
+ private suspend fun redactEntryReference(e:Entry,s:Snapshot){
+  s.sms.filter{it.entryId==e.id}.forEach{dao.updateSms(it.copy(entryId=null,body=null,reason="deleted"))}
+  dao.clearEntrySplits(e.id);dao.clearEntryRevisions(e.id);dao.deleteEntry(e.id)
+ }
+ private suspend fun revise(old:Entry,new:Entry,action:String,s:Snapshot){
+  JournalRepository.validateEntry(new,s.accounts)
+  JournalRepository.validateSnapshot(s.copy(entries=s.entries.map{if(it.id==new.id)new else it}))
+  dao.insertRevision(EntryRevision(id(),old.id,EntryJson.encode(old).toString(),System.currentTimeMillis(),action));dao.updateEntry(new)
+ }
+ suspend fun edit(entryId:String,title:String,minor:Long,category:String,notes:String)=db.withTransaction{
+  val s=repo.snapshot();val e=s.activeEntries.single{it.id==entryId};require(minor==e.minor||canChangeAmount(s,e));require(title.isNotBlank()&&title.length<=150&&category.length<=100&&notes.length<=1000)
+  revise(e,e.copy(title=title,minor=minor,category=category,notes=notes),"EDIT",s)
+  s.sms.filter{it.entryId==e.id}.forEach{event->dao.updateSms(event.copy(reason="corrected"));if(minor!=e.minor)s.templates.filter{it.sender==event.sender&&it.auto}.forEach{dao.putTemplate(it.copy(auto=false))}}
+ }
+ suspend fun trash(entryId:String)=db.withTransaction{val s=repo.snapshot();val e=s.activeEntries.single{it.id==entryId};editable(s,e);revise(e,e.copy(deletedAt=System.currentTimeMillis()),"TRASH",s)}
+ suspend fun restore(entryId:String)=db.withTransaction{val s=repo.snapshot();val e=s.entries.single{it.id==entryId};require(e.deletedAt!=null);editable(s,e);revise(e,e.copy(deletedAt=null),"RESTORE",s)}
+ suspend fun undo(entryId:String)=db.withTransaction{
+  val s=repo.snapshot();val e=s.entries.single{it.id==entryId}
+  val rev=s.revisions.filter{it.entryId==entryId}.maxByOrNull{it.date}?:error("No revision")
+  val before=EntryJson.decode(JSONObject(rev.previous));require(before.id==entryId&&(before.minor==e.minor||canChangeAmount(s,e))&&(before.deletedAt==e.deletedAt||canTrash(s,e)));revise(e,before,"UNDO",s)
+ }
+ suspend fun erase(entryId:String)=db.withTransaction{val s=repo.snapshot();val e=s.entries.single{it.id==entryId};require(e.deletedAt!=null);editable(s,e);redactEntryReference(e,s)}
+ suspend fun purgeExpired(before:Long)=db.withTransaction{
+  val s=repo.snapshot()
+  for(e in s.entries.filter{it.deletedAt!=null&&it.deletedAt<before}){
+   if(canTrash(s,e))redactEntryReference(e,s)
+  }
+ }
+ companion object{
+  fun canTrash(s:Snapshot,e:Entry):Boolean=e.groupId==null&&s.entries.none{it.relatedId==e.id}&&e.source?.endsWith(":fee")!=true&&(e.source==null||s.entries.none{it.source==e.source+":fee"})
+  fun canChangeAmount(s:Snapshot,e:Entry):Boolean=canTrash(s,e)&&s.splits.none{it.entryId==e.id}&&!(e.source!=null&&e.kind=="TRANSFER")
+  fun validateRate(r:FxQuote){require(r.base!=r.counter&&r.rate.length in 1..50&&r.rate.matches(Regex("[0-9]+(?:\\.[0-9]{1,12})?")));Currency.valueOf(r.base);Currency.valueOf(r.counter);LocalDate.parse(r.day);require(BigDecimal(r.rate).signum()>0)}
+  fun converted(s:Snapshot,base:Currency,day:LocalDate):Money?{
+   var total=BigDecimal.ZERO
+   for(a in s.accounts){
+    val m=s.balance(a);val value=BigDecimal.valueOf(m.minor,m.currency.scale)
+    val r=if(m.currency==base)BigDecimal.ONE else {
+     val direct=s.rates.filter{it.base==m.currency.name&&it.counter==base.name&&it.day<=day.toString()}.maxByOrNull{it.day}
+     if(direct==null&&m.minor!=0L)return null
+     direct?.let{BigDecimal(it.rate)}?:BigDecimal.ZERO
+    }
+    total=total.add(value.multiply(r))
+   }
+   return Money(base,total.setScale(base.scale,RoundingMode.HALF_EVEN).movePointRight(base.scale).longValueExact())
+  }
+  fun validate(s:Snapshot){
+   require(s.categories.size<=5000&&s.rates.size<=10000&&s.quick.size<=1000&&s.splits.size<=100000&&s.revisions.size<=100000)
+   require(s.categories.map{it.id}.distinct().size==s.categories.size&&s.rates.map{it.id}.distinct().size==s.rates.size&&s.quick.map{it.id}.distinct().size==s.quick.size&&s.splits.map{it.id}.distinct().size==s.splits.size&&s.revisions.map{it.id}.distinct().size==s.revisions.size)
+   s.categories.forEach{c->require(c.name.length in 1..100&&(c.parentId==null||s.categories.any{it.id==c.parentId&&it.parentId==null}))}
+   s.rates.forEach(::validateRate)
+   s.quick.forEach{q->require(q.minor>0&&q.name.length in 1..100&&q.kind in listOf("INCOME","EXPENSE")&&s.accounts.any{it.id==q.accountId})}
+   s.splits.groupBy{it.entryId}.forEach{(id,parts)->val e=s.entries.single{it.id==id};require(e.kind=="EXPENSE"&&parts.size in 2..20&&parts.all{it.minor>0&&it.category.length in 1..100}&&parts.fold(BigInteger.ZERO){a,p->a+BigInteger.valueOf(p.minor)}==BigInteger.valueOf(e.minor))}
+   s.revisions.forEach{r->require(s.entries.any{it.id==r.entryId}&&r.previous.length<=8000&&EntryJson.decode(JSONObject(r.previous)).id==r.entryId)}
+   s.entries.filter{it.kind=="REFUND"&&it.deletedAt==null}.groupBy{it.relatedId}.forEach{(id,refunds)->val e=s.activeEntries.single{it.id==id};require(e.kind=="EXPENSE"&&refunds.all{it.accountId==e.accountId&&it.currency==e.currency}&&refunds.fold(BigInteger.ZERO){a,p->a+BigInteger.valueOf(p.minor)}<=BigInteger.valueOf(e.minor))}
+   s.entries.filter{it.kind in listOf("FX_OUT","FX_IN")}.forEach{require(it.groupId!=null)}
+   s.entries.filter{it.groupId!=null}.groupBy{it.groupId}.forEach{(_,g)->val a=g.single{it.kind=="FX_OUT"};val b=g.single{it.kind=="FX_IN"};require(a.currency!=b.currency&&a.accountId!=b.accountId&&g.size in 2..3&&g.all{it.deletedAt==null}&&g.filter{it.kind=="EXPENSE"}.all{it.accountId==a.accountId&&it.currency==a.currency})}
+  }
+ }
+}
