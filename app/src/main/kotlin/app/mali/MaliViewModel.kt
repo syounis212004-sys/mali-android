@@ -45,6 +45,15 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  var arabic by mutableStateOf(prefs.getBoolean("arabic",true));private set
  var theme by mutableStateOf(prefs.getString("theme","system")?:"system");private set
  var palette by mutableStateOf(prefs.getString("palette","emerald")?:"emerald");private set
+ var compact by mutableStateOf(prefs.getBoolean("compact",false));private set
+ var arabicDigits by mutableStateOf(prefs.getBoolean("arabicDigits",false));private set
+ var accountCards by mutableStateOf(prefs.getBoolean("accountCards",true));private set
+ var reduceMotion by mutableStateOf(prefs.getBoolean("reduceMotion",false));private set
+ var haptics by mutableStateOf(prefs.getBoolean("haptics",false));private set
+ var fontStyle by mutableStateOf(prefs.getString("fontStyle","sans")?:"sans");private set
+ var currencyCode by mutableStateOf(prefs.getBoolean("currencyCode",false));private set
+ var homeOrder by mutableStateOf(prefs.getString("homeOrder","balances,accounts,activity,privacy")?:"balances,accounts,activity,privacy");private set
+ var shortcut by mutableStateOf("");private set
  var message by mutableStateOf("");private set
  var labResult by mutableStateOf<ParseResult?>(null);private set
  var labHistory by mutableStateOf<List<ParseResult.Candidate>>(emptyList());private set
@@ -53,7 +62,18 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  private var labBody=""
  var restorePreview by mutableStateOf<Snapshot?>(null);private set
  fun t(ar:String,en:String)=if(arabic)ar else en
- fun amount(m:Money)=if(hidden)"••••••" else m.format()
+ fun amount(m:Money)=if(hidden)"••••••" else {
+  val text=if(currencyCode)java.math.BigDecimal.valueOf(m.minor,m.currency.scale).toPlainString()+" "+m.currency.name else m.format()
+  if(arabicDigits)text.map{if(it in '0'..'9')('٠'+(it-'0'))else it}.joinToString("") else text
+ }
+ fun appearance(key:String,value:Boolean){
+  when(key){"compact"->compact=value;"arabicDigits"->arabicDigits=value;"accountCards"->accountCards=value;"reduceMotion"->reduceMotion=value;"haptics"->haptics=value;"currencyCode"->currencyCode=value;else->return}
+  prefs.edit().putBoolean(key,value).apply()
+ }
+ fun changeFont(value:String){require(value in setOf("sans","serif"));fontStyle=value;prefs.edit().putString("fontStyle",value).apply()}
+ fun moveHomeSection(key:String,delta:Int){val list=homeOrder.split(",").toMutableList();val i=list.indexOf(key);if(i<0||i+delta !in list.indices)return;java.util.Collections.swap(list,i,i+delta);homeOrder=list.joinToString(",");prefs.edit().putString("homeOrder",homeOrder).apply()}
+ fun requestShortcut(action:String?){shortcut=when(action){"app.mali.EXPENSE"->"EXPENSE";"app.mali.INCOME"->"INCOME";"app.mali.TRANSFER"->"TRANSFER";"app.mali.REVIEW"->"REVIEW";"app.mali.BUDGET"->"BUDGET";else->""}}
+ fun consumeShortcut(){shortcut=""}
  fun toggleHidden(){hidden=!hidden;prefs.edit().putBoolean("hidden",hidden).apply()}
  fun setLanguage(){arabic=!arabic;prefs.edit().putBoolean("arabic",arabic).apply()}
  fun changeTheme(v:String){theme=v;prefs.edit().putString("theme",v).apply()}
@@ -125,7 +145,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
     java.security.KeyStore.getInstance("AndroidKeyStore").apply{load(null);deleteEntry("mali-sms-allow-bank-inbox-v1")}
     prefs.edit().clear().commit()
    }
-   configured=false;biometricEnabled=false;recoveryReady=false;smsEnabled=false;hidden=true;lockDelaySeconds=0;screenshotsAllowed=false;smsNotices=false;reviewNotices=false;publicNotices=false;budgetNotices=false;debtNotices=false;backupReminderDays=0;arabic=true;theme="system";palette="emerald";retentionDays=90;trashDays=30;restoreSettings=null;labHistory=emptyList();labResult=null;labKeys.clear();labSender="";labBody=""
+   configured=false;biometricEnabled=false;recoveryReady=false;smsEnabled=false;hidden=true;lockDelaySeconds=0;screenshotsAllowed=false;smsNotices=false;reviewNotices=false;publicNotices=false;budgetNotices=false;debtNotices=false;backupReminderDays=0;arabic=true;theme="system";palette="emerald";compact=false;arabicDigits=false;accountCards=true;reduceMotion=false;haptics=false;fontStyle="sans";currencyCode=false;homeOrder="balances,accounts,activity,privacy";shortcut="";retentionDays=90;trashDays=30;restoreSettings=null;labHistory=emptyList();labResult=null;labKeys.clear();labSender="";labBody=""
   }
  }
 
@@ -134,7 +154,16 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   locked=true;dismissUpdate();recoveryToken=null;snapshot=Snapshot();labHistory=emptyList();labResult=null;labKeys.clear();labBody="";labSender="";restorePreview=null;restoreSettings=null;message=""
   inboxKey=null;availableSenders=emptyList();importPreview=null;db?.close();db=null;repo=null;configured=vault.configured()
  }
- private suspend fun refresh(){snapshot=withContext(Dispatchers.IO){checkNotNull(repo).snapshot()}}
+ private suspend fun refresh(){
+  snapshot=withContext(Dispatchers.IO){checkNotNull(repo).snapshot()}
+  val today=LocalDate.now()
+  if(budgetNotices&&snapshot.budgets.any{b->runCatching{val st=Planning.budget(snapshot,b,today);java.math.BigInteger.valueOf(st.spent).multiply(java.math.BigInteger.valueOf(100))>=java.math.BigInteger.valueOf(st.limit).multiply(java.math.BigInteger.valueOf(st.warning.toLong()))}.getOrDefault(false)}){
+   if(prefs.getString("lastBudgetNotice","")!=today.toString()){BankNotices.budget(getApplication());prefs.edit().putString("lastBudgetNotice",today.toString()).apply()}
+  }
+  if(debtNotices&&snapshot.plans.any{it.kind=="DEBT"&&LocalDate.parse(it.due)<=today&&Planning.remaining(snapshot,it)>0}){
+   if(prefs.getString("lastDebtNotice","")!=today.toString()){BankNotices.debt(getApplication());prefs.edit().putString("lastDebtNotice",today.toString()).apply()}
+  }
+ }
  private suspend fun syncInboxConfig()=withContext(Dispatchers.IO){inbox.configure(smsEnabled,snapshot.senders.map{BankParser.sender(it.address)}.toSet())}
  fun updateSmsEnabled(enabled:Boolean){
   if(locked)return
@@ -285,9 +314,12 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  }
  fun removeRule(r:IgnoreRule){perform{withContext(Dispatchers.IO){checkNotNull(repo).removeRule(r.id)};refresh()}}
  fun updateBackupReminder(days:Int){require(days in setOf(0,7,14,30));backupReminderDays=days;prefs.edit().putInt("backupReminderDays",days).apply();BackupReminder.schedule(getApplication(),days)}
- private fun portableSettings()=org.json.JSONObject().put("arabic",arabic).put("theme",theme).put("palette",palette).put("hidden",hidden).put("lockDelay",lockDelaySeconds).put("screenshots",screenshotsAllowed).put("trashDays",trashDays).put("retentionDays",retentionDays).put("smsNotices",smsNotices).put("reviewNotices",reviewNotices).put("publicNotices",publicNotices).put("budgetNotices",budgetNotices).put("debtNotices",debtNotices).put("backupReminderDays",backupReminderDays)
+ private fun portableSettings()=org.json.JSONObject().put("arabic",arabic).put("theme",theme).put("palette",palette).put("hidden",hidden).put("lockDelay",lockDelaySeconds).put("screenshots",screenshotsAllowed).put("trashDays",trashDays).put("retentionDays",retentionDays).put("smsNotices",smsNotices).put("reviewNotices",reviewNotices).put("publicNotices",publicNotices).put("budgetNotices",budgetNotices).put("debtNotices",debtNotices).put("backupReminderDays",backupReminderDays).put("compact",compact).put("arabicDigits",arabicDigits).put("accountCards",accountCards).put("reduceMotion",reduceMotion).put("haptics",haptics).put("fontStyle",fontStyle).put("currencyCode",currencyCode).put("homeOrder",homeOrder)
  private fun restorePortableSettings(j:org.json.JSONObject){
-  arabic=j.optBoolean("arabic",arabic);theme=j.optString("theme",theme).takeIf{it in setOf("system","light","dark")}?:theme;palette=j.optString("palette",palette).takeIf{it in setOf("emerald","navy","plum")}?:palette;hidden=j.optBoolean("hidden",hidden)
+  listOf("compact" to compact,"arabicDigits" to arabicDigits,"accountCards" to accountCards,"reduceMotion" to reduceMotion,"haptics" to haptics,"currencyCode" to currencyCode).forEach{(k,v)->appearance(k,j.optBoolean(k,v))}
+  changeFont(j.optString("fontStyle",fontStyle).takeIf{it in setOf("sans","serif")}?:fontStyle)
+  val order=j.optString("homeOrder",homeOrder);if(order.split(",").let{it.size==4&&it.toSet()==setOf("balances","accounts","activity","privacy")}){homeOrder=order;prefs.edit().putString("homeOrder",order).apply()}
+  arabic=j.optBoolean("arabic",arabic);theme=j.optString("theme",theme).takeIf{it in setOf("system","light","dark")}?:theme;palette=j.optString("palette",palette).takeIf{it in setOf("emerald","navy","plum","gold","ocean","charcoal")}?:palette;hidden=j.optBoolean("hidden",hidden)
   lockDelaySeconds=j.optInt("lockDelay",lockDelaySeconds).takeIf{it in setOf(0,30,60,300)}?:lockDelaySeconds;screenshotsAllowed=j.optBoolean("screenshots",screenshotsAllowed);trashDays=j.optInt("trashDays",trashDays).coerceIn(1,365);retentionDays=j.optInt("retentionDays",retentionDays).coerceIn(1,3650)
   smsNotices=j.optBoolean("smsNotices",smsNotices);reviewNotices=j.optBoolean("reviewNotices",reviewNotices);publicNotices=j.optBoolean("publicNotices",publicNotices);budgetNotices=j.optBoolean("budgetNotices",budgetNotices);debtNotices=j.optBoolean("debtNotices",debtNotices)
   prefs.edit().putBoolean("arabic",arabic).putString("theme",theme).putString("palette",palette).putBoolean("hidden",hidden).putInt("lockDelay",lockDelaySeconds).putBoolean("screenshots",screenshotsAllowed).putInt("trashDays",trashDays).putInt("retentionDays",retentionDays).putBoolean("smsNotices",smsNotices).putBoolean("reviewNotices",reviewNotices).putBoolean("publicNotices",publicNotices).putBoolean("budgetNotices",budgetNotices).putBoolean("debtNotices",debtNotices).apply()

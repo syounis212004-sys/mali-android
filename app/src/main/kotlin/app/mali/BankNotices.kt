@@ -5,6 +5,8 @@ import androidx.core.app.NotificationCompat
 object BankNotices{
  fun arrived(context:Context){if(context.getSharedPreferences("display",0).getBoolean("smsNotices",false))show(context,"bank_sms",301,"Bank messages","رسالة جديدة تنتظر المعالجة","New message awaits processing")}
  fun review(context:Context){if(context.getSharedPreferences("display",0).getBoolean("reviewNotices",false))show(context,"bank_review",302,"Bank reviews","توجد مراجعات مالية","Financial reviews are available")}
+ fun budget(context:Context)=show(context,"budget_warning",304,"Budget reminders","راجع ميزانيتك","Review your budget")
+ fun debt(context:Context)=show(context,"debt_due",305,"Debt reminders","يوجد قسط مستحق للمراجعة","An installment is due for review")
  fun backup(context:Context)=show(context,"backup_reminder",303,"Backup reminders","تذكير بإنشاء نسخة احتياطية مشفرة","Reminder to create an encrypted backup")
  private fun show(context:Context,category:String,id:Int,name:String,arText:String,enText:String){
   val prefs=context.getSharedPreferences("display",0);val manager=context.getSystemService(NotificationManager::class.java)
