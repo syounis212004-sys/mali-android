@@ -2,9 +2,9 @@ name: Mali Android CI
 on:
   push:
     branches: ['**']
-    paths: ['app/**', 'core/**', 'feature/**', 'gradle/**', '**/*.gradle.kts', 'gradlew', 'gradle.properties']
+    paths: ['app/**', 'core/**', 'feature/**', 'gradle/**', '**/*.gradle.kts', 'gradlew', 'gradle.properties', '.github/workflows/ci.yml', 'tools/ci/**']
   pull_request:
-    paths: ['app/**', 'core/**', 'feature/**', 'gradle/**', '**/*.gradle.kts', 'gradlew', 'gradle.properties']
+    paths: ['app/**', 'core/**', 'feature/**', 'gradle/**', '**/*.gradle.kts', 'gradlew', 'gradle.properties', '.github/workflows/ci.yml', 'tools/ci/**']
   workflow_dispatch:
     inputs:
       signed_release:
@@ -29,12 +29,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Verify Android SDK and install required packages
-        run: |
-          test -n "$ANDROID_HOME"
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-          test -d "$ANDROID_HOME/platforms/android-35"
-          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - run: test -d "$ANDROID_HOME/platforms/android-35" && test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
       - run: test -f gradlew && test -f app/build.gradle.kts && chmod +x gradlew
       - run: ./gradlew :core:money:test :core:ledger:test :core:sms:test :core:security:test testDebugUnitTest --stacktrace
@@ -50,12 +49,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Verify Android SDK and install required packages
-        run: |
-          test -n "$ANDROID_HOME"
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-          test -d "$ANDROID_HOME/platforms/android-35"
-          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - run: test -d "$ANDROID_HOME/platforms/android-35" && test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
       - run: test -f gradlew && test -f app/build.gradle.kts && chmod +x gradlew
       - run: ./gradlew lintDebug --stacktrace
@@ -75,12 +73,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Verify Android SDK and install required packages
-        run: |
-          test -n "$ANDROID_HOME"
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-          test -d "$ANDROID_HOME/platforms/android-35"
-          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - run: test -d "$ANDROID_HOME/platforms/android-35" && test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
       - run: test -f gradlew && test -f app/build.gradle.kts && chmod +x gradlew
       - name: Enable KVM
@@ -107,12 +104,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Verify Android SDK and install required packages
-        run: |
-          test -n "$ANDROID_HOME"
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-          test -d "$ANDROID_HOME/platforms/android-35"
-          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - run: test -d "$ANDROID_HOME/platforms/android-35" && test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
       - run: test -f gradlew && test -f app/build.gradle.kts && chmod +x gradlew
       - run: ./gradlew :app:assembleDebug --stacktrace
@@ -163,12 +159,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Verify Android SDK and install required packages
-        run: |
-          test -n "$ANDROID_HOME"
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-          test -d "$ANDROID_HOME/platforms/android-35"
-          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - run: test -d "$ANDROID_HOME/platforms/android-35" && test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
       - run: test -f gradlew && test -f app/build.gradle.kts && chmod +x gradlew
       - name: Build release unsigned
