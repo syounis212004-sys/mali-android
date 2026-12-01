@@ -1,0 +1,49 @@
+name: Mali Release Preflight (unsigned)
+on:
+  push:
+    branches: ['chore/v1.1.0-release-preflight']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    name: mali-release-preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+      - run: chmod +x gradlew && ./gradlew :app:assembleRelease :app:lintRelease --stacktrace
+      - name: Verify unsigned release manifest
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$apk"
+          apkanalyzer manifest print "$apk" > /tmp/mali-release-manifest.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as E
+          root=E.parse('/tmp/mali-release-manifest.xml').getroot()
+          ns='{http://schemas.android.com/apk/res/android}'
+          permissions={x.get(ns+'name') for x in root.findall('uses-permission')}
+          assert not permissions.intersection({'android.permission.INTERNET','android.permission.ACCESS_NETWORK_STATE'})
+          app=root.find('application')
+          assert app is not None and app.get(ns+'allowBackup')=='false' and app.get(ns+'debuggable','false')=='false'
+          assert root.get('package')=='app.mali'
+          assert root.get(ns+'versionName')=='1.1.0'
+          print('Verified release manifest; artifact is unsigned and not installable.')
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Mali-1.1.0-unsigned-release-NOT-INSTALLABLE
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
