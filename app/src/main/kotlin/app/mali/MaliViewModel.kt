@@ -253,6 +253,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    sum+Money(c,if(e.kind=="REFUND")-minor else minor)
   }
  }
+ fun plan(action:suspend (PlanningRepository)->Unit){if(!locked)perform{withContext(Dispatchers.IO){action(PlanningRepository(checkNotNull(db)))};refresh()}}
  fun advanced(action:suspend (LedgerExtras)->Unit){if(!locked)perform{withContext(Dispatchers.IO){action(LedgerExtras(checkNotNull(db)))};refresh()}}
  fun parseDemo(sender:String,allowed:String,body:String){
   if(locked)return
