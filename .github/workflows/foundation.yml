@@ -1,0 +1,25 @@
+name: Mali Foundation
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  foundation:
+    name: mali-bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: python3 tools/ci/check_foundation.py
+      - run: python3 tools/skills/install.py --redistributable-only
+      - run: python3 tools/ci/package.py --with-skills
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Mali-V1-foundation
+          path: dist/Mali-V1.zip
+          if-no-files-found: error

@@ -1,0 +1,14 @@
+.git/
+.agents/
+.claude/
+.codex/
+.gradle/
+.venv-graphify/
+**/build/
+**/*.db
+**/*.sqlite*
+**/*.jks
+**/*.keystore
+**/*.zip
+**/*.apk
+**/*.mali-backup

@@ -1,3 +1,9 @@
 # مالي | MALI
-
-Offline-only personal finance for Android (Kotlin / Compose, minSdk 29). Repository bootstrap; no APK yet. Never commit real banking messages, financial data or signing keys. See AGENTS.md and docs/superpowers/ for requirements and development policy.
+Privacy-first offline personal finance for Android (Kotlin / Compose, Android 10+).
+**Foundation V1 — planning and tooling only. No Android source or APK yet.**
+- Read AGENTS.md; design and plan in docs/superpowers; CI details docs/CI.md.
+- Install pinned development skills: python3 tools/skills/install.py
+- Foundation checks: python3 tools/ci/check_foundation.py
+- Generate source ZIP: python3 tools/ci/package.py (add --with-skills after verified installation)
+- GitHub Actions Foundation produces Mali-V1.zip with redistributable upstream skills; Android CI reserved for actual app source.
+Public repo: never commit real messages, financial data, device backups or signing secrets. End-user app will have zero network permissions.
