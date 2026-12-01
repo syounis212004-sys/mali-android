@@ -94,7 +94,7 @@ class LedgerExtras(private val db:MaliDatabase){
   }
  }
  companion object{
-  fun canTrash(s:Snapshot,e:Entry):Boolean=e.groupId==null&&s.entries.none{it.relatedId==e.id}&&e.source?.endsWith(":fee")!=true&&(e.source==null||s.entries.none{it.source==e.source+":fee"})
+  fun canTrash(s:Snapshot,e:Entry):Boolean=s.planPayments.none{it.entryId==e.id}&&e.groupId==null&&s.entries.none{it.relatedId==e.id}&&e.source?.endsWith(":fee")!=true&&(e.source==null||s.entries.none{it.source==e.source+":fee"})
   fun canChangeAmount(s:Snapshot,e:Entry):Boolean=canTrash(s,e)&&s.splits.none{it.entryId==e.id}&&!(e.source!=null&&e.kind=="TRANSFER")
   fun validateRate(r:FxQuote){require(r.base!=r.counter&&r.rate.length in 1..50&&r.rate.matches(Regex("[0-9]+(?:\\.[0-9]{1,12})?")));Currency.valueOf(r.base);Currency.valueOf(r.counter);LocalDate.parse(r.day);require(BigDecimal(r.rate).signum()>0)}
   fun converted(s:Snapshot,base:Currency,day:LocalDate):Money?{

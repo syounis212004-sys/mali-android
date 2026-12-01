@@ -5,7 +5,7 @@ import org.json.JSONObject
 object BackupCodec{
  private fun array(items:List<JSONObject>)=JSONArray().apply{items.forEach{put(it)}}
  private fun objects(a:JSONArray,limit:Int):List<JSONObject>{require(a.length()<=limit);return (0 until a.length()).map{a.getJSONObject(it)}}
- fun encode(s:Snapshot,settings:JSONObject=JSONObject()):ByteArray=JSONObject().put("format",2).put("settings",settings)
+ fun encode(s:Snapshot,settings:JSONObject=JSONObject()):ByteArray=JSONObject().put("format",3).put("settings",settings)
   .put("accounts",array(s.accounts.map{JSONObject().put("id",it.id).put("name",it.name).put("currency",it.currency).put("type",it.type)}))
   .put("entries",array(s.entries.map{EntryJson.encode(it)}))
   .put("budgets",array(s.budgets.map{JSONObject().put("id",it.id).put("category",it.category).put("currency",it.currency).put("minor",it.minor.toString())}))
@@ -17,11 +17,14 @@ object BackupCodec{
   .put("rates",array(s.rates.map{JSONObject().put("id",it.id).put("base",it.base).put("counter",it.counter).put("day",it.day).put("rate",it.rate)}))
   .put("quick",array(s.quick.map{JSONObject().put("id",it.id).put("name",it.name).put("account",it.accountId).put("kind",it.kind).put("minor",it.minor.toString()).put("category",it.category)}))
   .put("splits",array(s.splits.map{JSONObject().put("id",it.id).put("entry",it.entryId).put("category",it.category).put("minor",it.minor.toString())}))
-  .put("revisions",array(s.revisions.map{JSONObject().put("id",it.id).put("entry",it.entryId).put("previous",it.previous).put("date",it.date.toString()).put("action",it.action)})).toString().toByteArray(Charsets.UTF_8)
+  .put("revisions",array(s.revisions.map{JSONObject().put("id",it.id).put("entry",it.entryId).put("previous",it.previous).put("date",it.date.toString()).put("action",it.action)}))
+  .put("plans",array(s.plans.map{JSONObject().put("id",it.id).put("title",it.title).put("kind",it.kind).put("account",it.accountId).put("other",it.otherId?:JSONObject.NULL).put("minor",it.minor.toString()).put("due",it.due).put("category",it.category).put("allocated",it.allocated.toString())}))
+  .put("planPayments",array(s.planPayments.map{JSONObject().put("id",it.id).put("plan",it.planId).put("entry",it.entryId)}))
+  .put("budgetPolicies",array(s.budgetPolicies.map{JSONObject().put("id",it.id).put("day",it.startDay).put("rollover",it.rollover).put("warning",it.warning).put("effective",it.effective)})).toString().toByteArray(Charsets.UTF_8)
  fun settings(b:ByteArray):JSONObject=JSONObject(b.toString(Charsets.UTF_8)).optJSONObject("settings")?:JSONObject()
  private fun optional(o:JSONObject,k:String)=if(o.isNull(k))null else o.getString(k)
  fun decode(b:ByteArray):Snapshot{
-  val root=JSONObject(b.toString(Charsets.UTF_8));require(root.getInt("format") in 1..2)
+  val root=JSONObject(b.toString(Charsets.UTF_8));require(root.getInt("format") in 1..3)
   val s=Snapshot(objects(root.getJSONArray("accounts"),1000).map{Account(it.getString("id"),it.getString("name"),it.getString("currency"),it.getString("type"))},
    objects(root.getJSONArray("entries"),50000).map{EntryJson.decode(it)},
    objects(root.getJSONArray("budgets"),1000).map{Budget(it.getString("id"),it.getString("category"),it.getString("currency"),it.getString("minor").toLong())},
@@ -33,7 +36,10 @@ object BackupCodec{
    objects(root.optJSONArray("rates")?:JSONArray(),10000).map{FxQuote(it.getString("id"),it.getString("base"),it.getString("counter"),it.getString("day"),it.getString("rate"))},
    objects(root.optJSONArray("quick")?:JSONArray(),1000).map{QuickEntry(it.getString("id"),it.getString("name"),it.getString("account"),it.getString("kind"),it.getString("minor").toLong(),it.getString("category"))},
    objects(root.optJSONArray("splits")?:JSONArray(),100000).map{ExpenseSplit(it.getString("id"),it.getString("entry"),it.getString("category"),it.getString("minor").toLong())},
-   objects(root.optJSONArray("revisions")?:JSONArray(),100000).map{EntryRevision(it.getString("id"),it.getString("entry"),it.getString("previous"),it.getString("date").toLong(),it.getString("action"))})
+   objects(root.optJSONArray("revisions")?:JSONArray(),100000).map{EntryRevision(it.getString("id"),it.getString("entry"),it.getString("previous"),it.getString("date").toLong(),it.getString("action"))},
+   objects(root.optJSONArray("plans")?:JSONArray(),10000).map{PlanItem(it.getString("id"),it.getString("title"),it.getString("kind"),it.getString("account"),optional(it,"other"),it.getString("minor").toLong(),it.getString("due"),it.getString("category"),it.getString("allocated").toLong())},
+   objects(root.optJSONArray("planPayments")?:JSONArray(),50000).map{PlanPayment(it.getString("id"),it.getString("plan"),it.getString("entry"))},
+   objects(root.optJSONArray("budgetPolicies")?:JSONArray(),1000).map{BudgetPolicy(it.getString("id"),it.getInt("day"),it.getBoolean("rollover"),it.getInt("warning"),it.getString("effective"))})
   require(s.sms.none{it.body?.let(app.mali.sms.BankParser::sensitive)==true})
   JournalRepository.validateSnapshot(s);return s
  }
