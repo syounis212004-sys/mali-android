@@ -131,7 +131,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
 
  fun lock(){
   if(busy){lockAfterWork=true;return}
-  locked=true;recoveryToken=null;snapshot=Snapshot();labHistory=emptyList();labResult=null;labKeys.clear();labBody="";labSender="";restorePreview=null;restoreSettings=null;message=""
+  locked=true;dismissUpdate();recoveryToken=null;snapshot=Snapshot();labHistory=emptyList();labResult=null;labKeys.clear();labBody="";labSender="";restorePreview=null;restoreSettings=null;message=""
   inboxKey=null;availableSenders=emptyList();importPreview=null;db?.close();db=null;repo=null;configured=vault.configured()
  }
  private suspend fun refresh(){snapshot=withContext(Dispatchers.IO){checkNotNull(repo).snapshot()}}
@@ -253,6 +253,14 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    sum+Money(c,if(e.kind=="REFUND")-minor else minor)
   }
  }
+ var verifiedUpdate by mutableStateOf<java.io.File?>(null);private set
+ fun addReceipt(entryId:String,uri:Uri){if(!locked&&!hidden)perform{
+  withContext(Dispatchers.IO){val raw=ReceiptImages.read(getApplication(),uri);try{ReceiptRepository(checkNotNull(db)).add(entryId,raw)}finally{raw.fill(0)}};refresh()
+ }}
+ fun removeReceipt(id:String){if(!locked)perform{withContext(Dispatchers.IO){ReceiptRepository(checkNotNull(db)).remove(id)};refresh()}}
+ fun verifyUpdate(uri:Uri){if(!locked)perform{verifiedUpdate=withContext(Dispatchers.IO){LocalUpdate.prepare(getApplication(),uri)};message=t("تمت مطابقة التوقيع والهوية والإصدار","Signer, package and version match")}}
+ fun dismissUpdate(){verifiedUpdate?.delete();verifiedUpdate=null}
+ fun installUpdate(){val file=verifiedUpdate?:return;if(!locked){try{LocalUpdate.install(getApplication(),file);verifiedUpdate=null}catch(_:Exception){message=t("تعذر فتح مثبت النظام","Could not open Android installer")}}}
  fun exportReport(uri:android.net.Uri,report:FinancialReport,format:String,redacted:Boolean){if(!locked&&!hidden)perform{
   withContext(Dispatchers.IO){checkNotNull(getApplication<Application>().contentResolver.openOutputStream(uri,"wt")).use{out->when(format){"CSV"->Reports.csv(report,redacted,out);"PDF"->Reports.pdf(report,redacted,out);"XLSX"->Reports.xlsx(report,redacted,out);else->error("format")}}}
   message=t("تم تصدير التقرير","Report exported")

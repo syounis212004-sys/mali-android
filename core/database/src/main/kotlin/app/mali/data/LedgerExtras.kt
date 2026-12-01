@@ -67,7 +67,7 @@ class LedgerExtras(private val db:MaliDatabase){
  private fun editable(s:Snapshot,e:Entry){require(canTrash(s,e)){"Linked transactions cannot be deleted separately"}}
  private suspend fun redactEntryReference(e:Entry,s:Snapshot){
   s.sms.filter{it.entryId==e.id}.forEach{dao.updateSms(it.copy(entryId=null,body=null,reason="deleted"))}
-  dao.clearEntrySplits(e.id);dao.clearEntryRevisions(e.id);dao.deleteEntry(e.id)
+  dao.clearEntryReceipts(e.id);dao.clearEntrySplits(e.id);dao.clearEntryRevisions(e.id);dao.deleteEntry(e.id)
  }
  private suspend fun revise(old:Entry,new:Entry,action:String,s:Snapshot){
   JournalRepository.validateEntry(new,s.accounts)

@@ -20,7 +20,8 @@ object BackupCodec{
   .put("revisions",array(s.revisions.map{JSONObject().put("id",it.id).put("entry",it.entryId).put("previous",it.previous).put("date",it.date.toString()).put("action",it.action)}))
   .put("plans",array(s.plans.map{JSONObject().put("id",it.id).put("title",it.title).put("kind",it.kind).put("account",it.accountId).put("other",it.otherId?:JSONObject.NULL).put("minor",it.minor.toString()).put("due",it.due).put("category",it.category).put("allocated",it.allocated.toString())}))
   .put("planPayments",array(s.planPayments.map{JSONObject().put("id",it.id).put("plan",it.planId).put("entry",it.entryId)}))
-  .put("budgetPolicies",array(s.budgetPolicies.map{JSONObject().put("id",it.id).put("day",it.startDay).put("rollover",it.rollover).put("warning",it.warning).put("effective",it.effective)})).toString().toByteArray(Charsets.UTF_8)
+  .put("budgetPolicies",array(s.budgetPolicies.map{JSONObject().put("id",it.id).put("day",it.startDay).put("rollover",it.rollover).put("warning",it.warning).put("effective",it.effective)}))
+  .put("receipts",array(s.receipts.map{JSONObject().put("id",it.id).put("entry",it.entryId).put("key",it.key).put("encrypted",it.encrypted)})).toString().toByteArray(Charsets.UTF_8)
  fun settings(b:ByteArray):JSONObject=JSONObject(b.toString(Charsets.UTF_8)).optJSONObject("settings")?:JSONObject()
  private fun optional(o:JSONObject,k:String)=if(o.isNull(k))null else o.getString(k)
  fun decode(b:ByteArray):Snapshot{
@@ -39,7 +40,8 @@ object BackupCodec{
    objects(root.optJSONArray("revisions")?:JSONArray(),100000).map{EntryRevision(it.getString("id"),it.getString("entry"),it.getString("previous"),it.getString("date").toLong(),it.getString("action"))},
    objects(root.optJSONArray("plans")?:JSONArray(),10000).map{PlanItem(it.getString("id"),it.getString("title"),it.getString("kind"),it.getString("account"),optional(it,"other"),it.getString("minor").toLong(),it.getString("due"),it.getString("category"),it.getString("allocated").toLong())},
    objects(root.optJSONArray("planPayments")?:JSONArray(),50000).map{PlanPayment(it.getString("id"),it.getString("plan"),it.getString("entry"))},
-   objects(root.optJSONArray("budgetPolicies")?:JSONArray(),1000).map{BudgetPolicy(it.getString("id"),it.getInt("day"),it.getBoolean("rollover"),it.getInt("warning"),it.getString("effective"))})
+   objects(root.optJSONArray("budgetPolicies")?:JSONArray(),1000).map{BudgetPolicy(it.getString("id"),it.getInt("day"),it.getBoolean("rollover"),it.getInt("warning"),it.getString("effective"))},
+   objects(root.optJSONArray("receipts")?:JSONArray(),100).map{Receipt(it.getString("id"),it.getString("entry"),it.getString("key"),it.getString("encrypted"))})
   require(s.sms.none{it.body?.let(app.mali.sms.BankParser::sensitive)==true})
   JournalRepository.validateSnapshot(s);return s
  }
