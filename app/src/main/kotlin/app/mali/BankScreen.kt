@@ -36,6 +36,7 @@ import java.math.BigDecimal
  var reviewing by remember{mutableStateOf<BankEvent?>(null)}
  var creatingAccount by remember{mutableStateOf<BankEvent?>(null)}
  var date by remember{mutableStateOf(LocalDate.now().minusMonths(1).toString())}
+ var senderSearch by remember{mutableStateOf("")}
  var history by remember{mutableStateOf(false)}
  var retention by remember{mutableStateOf(vm.retentionDays.toString())}
  val reviews=vm.snapshot.sms.filter{it.status=="REVIEW"}
@@ -62,12 +63,12 @@ import java.math.BigDecimal
    }}
   }
   item{OutlinedButton(onClick={vm.loadSenders()},enabled=read&&vm.smsEnabled&&!vm.busy,modifier=Modifier.fillMaxWidth()){Text(vm.t("اختيار من أسماء مرسلي الهاتف","Choose from phone senders"))}}
-  if(vm.availableSenders.isNotEmpty())item{Column{Text(vm.t("الأسماء فقط، دون نص الرسائل","Sender names only, no message bodies"));vm.availableSenders.take(30).forEach{s->TextButton(onClick={senderEditor=BankSender(BankParser.sender(s),s,null,null);adding=true}){Text(s)}};if(vm.availableSenders.size>30)Text(vm.t("أدخل الاسم يدويًا إن لم يظهر هنا","Enter the sender manually if not listed"))}}
+  if(vm.availableSenders.isNotEmpty())item{Column{Text(vm.t("الأسماء فقط، دون نص الرسائل","Sender names only, no message bodies"));OutlinedTextField(senderSearch,{senderSearch=it.take(100)},label={Text(vm.t("بحث عن المرسل","Find sender"))},singleLine=true,modifier=Modifier.fillMaxWidth());vm.availableSenders.filter{it.contains(senderSearch,true)}.take(30).forEach{s->TextButton(onClick={senderEditor=BankSender(BankParser.sender(s),s,null,null);adding=true}){Text(s)}};if(vm.availableSenders.size>30)Text(vm.t("أدخل الاسم يدويًا إن لم يظهر هنا","Enter the sender manually if not listed"))}}
   item{HorizontalDivider();Text(vm.t("استيراد الرسائل القديمة","Import older messages"),style=MaterialTheme.typography.titleMedium)}
   item{
    OutlinedTextField(date,{date=it.take(10)},label={Text(vm.t("من تاريخ YYYY-MM-DD","From YYYY-MM-DD"))},modifier=Modifier.fillMaxWidth(),singleLine=true)
    Button(onClick={vm.previewImport(date)},enabled=read&&vm.smsEnabled&&vm.snapshot.senders.isNotEmpty()&&!vm.busy,modifier=Modifier.fillMaxWidth().padding(top=6.dp)){Text(vm.t("معاينة الاستيراد","Preview import"))}
-   OutlinedButton(onClick={vm.syncSms()},enabled=vm.smsEnabled&&!vm.busy,modifier=Modifier.fillMaxWidth()){Text(vm.t("معالجة الوارد المشفر","Process encrypted inbox"))}
+   OutlinedButton(onClick={vm.processCapturedSms()},enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text(vm.t("معالجة الوارد المشفر","Process encrypted inbox"))}
   }
   item{
    Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("مركز المراجعة","Review inbox"),style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f));AssistChip(onClick={},label={Text(reviews.size.toString())})}
@@ -194,7 +195,8 @@ import java.math.BigDecimal
  val p=e.body?.let(BankParser::parse) as? BankResult.Candidate?:return
  val mapped=BankEngine.mapping(vm.snapshot,e.sender,p)
  val originals=vm.snapshot.activeEntries.filter{it.kind=="EXPENSE"&&it.currency==p.amount.currency.name&&it.minor>=p.amount.minor&&it.groupId==null&&(mapped?.accountId==null||it.accountId==mapped.accountId)&&vm.snapshot.splits.none{s->s.entryId==it.id}}
- var selected by remember{mutableStateOf("")}
+ val suggested=p.originalReference?.let{ref->mapped?.accountId?.let{accountId->vm.snapshot.sms.firstOrNull{it.referenceKey==BankParser.referenceId(e.sender,accountId,ref)&&it.status=="POSTED"}?.entryId}}?.takeIf{id->originals.any{it.id==id}}
+ var selected by remember{mutableStateOf(suggested.orEmpty())}
  AlertDialog(onDismissRequest=close,title={Text(vm.t("ربط الاسترداد بالمصروف","Link refund to expense"))},text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
   Text(vm.amount(p.amount),style=MaterialTheme.typography.titleLarge)
   Text(vm.t("اختر المصروف الأصلي. سيخفض الاسترداد صافي المصروف، وليس الدخل.","Choose the original expense. Refund reduces net expense, not income."))

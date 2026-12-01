@@ -3,15 +3,17 @@ import android.app.*
 import android.content.*
 import androidx.core.app.NotificationCompat
 object BankNotices{
- fun arrived(context:Context){
-  val prefs=context.getSharedPreferences("display",0)
-  if(!prefs.getBoolean("smsNotices",false)&&!prefs.getBoolean("reviewNotices",false))return
-  val manager=context.getSystemService(NotificationManager::class.java)
-  val channel=NotificationChannel("bank_sms","Bank messages",NotificationManager.IMPORTANCE_LOW)
-  channel.lockscreenVisibility=Notification.VISIBILITY_SECRET;manager.createNotificationChannel(channel)
+ fun arrived(context:Context){if(context.getSharedPreferences("display",0).getBoolean("smsNotices",false))show(context,"bank_sms",301,"Bank messages","رسالة جديدة تنتظر المعالجة","New message awaits processing")}
+ fun review(context:Context){if(context.getSharedPreferences("display",0).getBoolean("reviewNotices",false))show(context,"bank_review",302,"Bank reviews","توجد مراجعات مالية","Financial reviews are available")}
+ fun backup(context:Context)=show(context,"backup_reminder",303,"Backup reminders","تذكير بإنشاء نسخة احتياطية مشفرة","Reminder to create an encrypted backup")
+ private fun show(context:Context,category:String,id:Int,name:String,arText:String,enText:String){
+  val prefs=context.getSharedPreferences("display",0);val manager=context.getSystemService(NotificationManager::class.java)
+  val public=prefs.getBoolean("publicNotices",false);val channelId=category+if(public)"_public" else "_secret"
+  val channel=NotificationChannel(channelId,name,NotificationManager.IMPORTANCE_LOW)
+  channel.lockscreenVisibility=if(public)Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_SECRET;manager.createNotificationChannel(channel)
   val intent=PendingIntent.getActivity(context,0,Intent(context,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
   val ar=prefs.getBoolean("arabic",true)
-  val n=NotificationCompat.Builder(context,"bank_sms").setSmallIcon(app.mali.R.drawable.ic_mali).setContentTitle(if(ar)"مالي" else "Mali").setContentText(if(ar)"رسالة جديدة تنتظر المعالجة" else "New message awaits processing").setContentIntent(intent).setAutoCancel(true).setVisibility(if(prefs.getBoolean("publicNotices",false))NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_SECRET).build()
-  runCatching{manager.notify(301,n)}
+  val n=NotificationCompat.Builder(context,channelId).setSmallIcon(app.mali.R.drawable.ic_mali).setContentTitle(if(ar)"مالي" else "Mali").setContentText(if(ar)arText else enText).setContentIntent(intent).setAutoCancel(true).setVisibility(if(public)NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_SECRET).build()
+  if(android.os.Build.VERSION.SDK_INT<33||context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==android.content.pm.PackageManager.PERMISSION_GRANTED)runCatching{manager.notify(id,n)}
  }
 }

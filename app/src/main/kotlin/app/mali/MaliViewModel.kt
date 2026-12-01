@@ -28,6 +28,8 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  var budgetNotices by mutableStateOf(prefs.getBoolean("budgetNotices",false));private set
  var debtNotices by mutableStateOf(prefs.getBoolean("debtNotices",false));private set
  private var inboxKey:java.security.PrivateKey?=null
+ private var restoreSettings:org.json.JSONObject?=null
+ var backupReminderDays by mutableStateOf(prefs.getInt("backupReminderDays",0));private set
  var smsEnabled by mutableStateOf(prefs.getBoolean("smsEnabled",false));private set
  var availableSenders by mutableStateOf<List<String>>(emptyList());private set
  var importPreview by mutableStateOf<SmsImport.Batch?>(null);private set
@@ -117,19 +119,19 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    locked=true;snapshot=Snapshot();inboxKey=null;importPreview=null;restorePreview=null;availableSenders=emptyList();recoveryToken=null
    db?.close();db=null;repo=null
    withContext(Dispatchers.IO){
-    vault.destroy();BiometricVault(ctx).disable()
+    BackupReminder.schedule(ctx,0);vault.destroy();BiometricVault(ctx).disable()
     check(ctx.deleteDatabase("mali.db")||!ctx.getDatabasePath("mali.db").exists())
     check(ctx.noBackupFilesDir.resolve("bank-inbox-v1").deleteRecursively()||!ctx.noBackupFilesDir.resolve("bank-inbox-v1").exists())
     java.security.KeyStore.getInstance("AndroidKeyStore").apply{load(null);deleteEntry("mali-sms-allow-bank-inbox-v1")}
     prefs.edit().clear().commit()
    }
-   configured=false;biometricEnabled=false;recoveryReady=false;smsEnabled=false;hidden=true;lockDelaySeconds=0;screenshotsAllowed=false;smsNotices=false;reviewNotices=false;publicNotices=false
+   configured=false;biometricEnabled=false;recoveryReady=false;smsEnabled=false;hidden=true;lockDelaySeconds=0;screenshotsAllowed=false;smsNotices=false;reviewNotices=false;publicNotices=false;budgetNotices=false;debtNotices=false;backupReminderDays=0;arabic=true;theme="system";palette="emerald";retentionDays=90;trashDays=30;restoreSettings=null;labHistory=emptyList();labResult=null;labKeys.clear();labSender="";labBody=""
   }
  }
 
  fun lock(){
   if(busy){lockAfterWork=true;return}
-  locked=true;recoveryToken=null;snapshot=Snapshot();labHistory=emptyList();labResult=null;labKeys.clear();labBody="";labSender="";restorePreview=null;message=""
+  locked=true;recoveryToken=null;snapshot=Snapshot();labHistory=emptyList();labResult=null;labKeys.clear();labBody="";labSender="";restorePreview=null;restoreSettings=null;message=""
   inboxKey=null;availableSenders=emptyList();importPreview=null;db?.close();db=null;repo=null;configured=vault.configured()
  }
  private suspend fun refresh(){snapshot=withContext(Dispatchers.IO){checkNotNull(repo).snapshot()}}
@@ -177,10 +179,11 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  fun cancelImport(){importPreview=null}
  fun applyImport(){val batch=importPreview?:return;if(!locked)perform{
   withContext(Dispatchers.IO){val e=BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db)));batch.messages.forEach{e.accept(it)}}
-  importPreview=null;refresh();message=t("اكتمل استيراد الرسائل المحددة","Selected messages imported")
+  importPreview=null;refresh();if(snapshot.sms.any{it.status=="REVIEW"})BankNotices.review(getApplication());message=t("اكتمل استيراد الرسائل المحددة","Selected messages imported")
  }}
- private suspend fun drainInboxInternal(){
-  if(!smsEnabled)return
+ private suspend fun drainInboxInternal(force:Boolean=false){
+  if(!smsEnabled&&!force)return
+  val previousReviews=snapshot.sms.count{it.status=="REVIEW"}
   val key=inboxKey?:return
   var failures=0
   withContext(Dispatchers.IO){
@@ -190,9 +193,10 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    }
    bank.expire(System.currentTimeMillis()-retentionDays.toLong()*86400000L)
   }
-  refresh();if(failures>0)message=t("بعض الرسائل ما زالت محفوظة لإعادة المحاولة","Some encrypted messages remain for retry")
+  refresh();if(snapshot.sms.count{it.status=="REVIEW"}>previousReviews)BankNotices.review(getApplication());if(failures>0)message=t("بعض الرسائل ما زالت محفوظة لإعادة المحاولة","Some encrypted messages remain for retry")
  }
  fun syncSms(){if(!locked&&!busy)perform{drainInboxInternal()}}
+ fun processCapturedSms(){if(!locked&&!busy)perform{drainInboxInternal(true)}}
  fun confirmBank(e:BankEvent,account:Account,amount:String,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false){
   if(locked)return
   perform{
@@ -261,35 +265,47 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   perform{withContext(Dispatchers.IO){checkNotNull(repo).rule(rule)};refresh();labResult=ParseResult.Ignored;labBody=""}
  }
  fun removeRule(r:IgnoreRule){perform{withContext(Dispatchers.IO){checkNotNull(repo).removeRule(r.id)};refresh()}}
+ fun updateBackupReminder(days:Int){require(days in setOf(0,7,14,30));backupReminderDays=days;prefs.edit().putInt("backupReminderDays",days).apply();BackupReminder.schedule(getApplication(),days)}
+ private fun portableSettings()=org.json.JSONObject().put("arabic",arabic).put("theme",theme).put("palette",palette).put("hidden",hidden).put("lockDelay",lockDelaySeconds).put("screenshots",screenshotsAllowed).put("trashDays",trashDays).put("retentionDays",retentionDays).put("smsNotices",smsNotices).put("reviewNotices",reviewNotices).put("publicNotices",publicNotices).put("budgetNotices",budgetNotices).put("debtNotices",debtNotices).put("backupReminderDays",backupReminderDays)
+ private fun restorePortableSettings(j:org.json.JSONObject){
+  arabic=j.optBoolean("arabic",arabic);theme=j.optString("theme",theme).takeIf{it in setOf("system","light","dark")}?:theme;palette=j.optString("palette",palette).takeIf{it in setOf("emerald","navy","plum")}?:palette;hidden=j.optBoolean("hidden",hidden)
+  lockDelaySeconds=j.optInt("lockDelay",lockDelaySeconds).takeIf{it in setOf(0,30,60,300)}?:lockDelaySeconds;screenshotsAllowed=j.optBoolean("screenshots",screenshotsAllowed);trashDays=j.optInt("trashDays",trashDays).coerceIn(1,365);retentionDays=j.optInt("retentionDays",retentionDays).coerceIn(1,3650)
+  smsNotices=j.optBoolean("smsNotices",smsNotices);reviewNotices=j.optBoolean("reviewNotices",reviewNotices);publicNotices=j.optBoolean("publicNotices",publicNotices);budgetNotices=j.optBoolean("budgetNotices",budgetNotices);debtNotices=j.optBoolean("debtNotices",debtNotices)
+  prefs.edit().putBoolean("arabic",arabic).putString("theme",theme).putString("palette",palette).putBoolean("hidden",hidden).putInt("lockDelay",lockDelaySeconds).putBoolean("screenshots",screenshotsAllowed).putInt("trashDays",trashDays).putInt("retentionDays",retentionDays).putBoolean("smsNotices",smsNotices).putBoolean("reviewNotices",reviewNotices).putBoolean("publicNotices",publicNotices).putBoolean("budgetNotices",budgetNotices).putBoolean("debtNotices",debtNotices).apply()
+  updateBackupReminder(j.optInt("backupReminderDays",backupReminderDays).takeIf{it in setOf(0,7,14,30)}?:backupReminderDays)
+ }
  fun export(uri:Uri,password:String){
   if(locked)return
   perform{
+   if(withContext(Dispatchers.IO){inbox.pending().isNotEmpty()}){message=t("عالج صندوق الوارد المشفر قبل النسخ الاحتياطي","Process the encrypted inbox before backing up");return@perform}
+   val settings=portableSettings()
    withContext(Dispatchers.IO){
-    val chars=password.toCharArray();val raw=BackupCodec.encode(checkNotNull(repo).snapshot())
+    val chars=password.toCharArray();val raw=BackupCodec.encode(checkNotNull(repo).snapshot(),settings)
     val encrypted=try{SealedFile.encrypt(raw,chars)}finally{chars.fill('\u0000');raw.fill(0)}
     val resolver=getApplication<Application>().contentResolver
     checkNotNull(resolver.openOutputStream(uri,"wt")).use{it.write(encrypted)}
-   };message=t("تم تصدير النسخة المشفرة","Encrypted backup exported")
+   };BackupReminder.schedule(getApplication(),backupReminderDays);message=t("تم تصدير النسخة المشفرة","Encrypted backup exported")
   }
  }
  fun import(uri:Uri,password:String){
   if(locked)return
   perform{
-   restorePreview=withContext(Dispatchers.IO){
+   val bundle=withContext(Dispatchers.IO){
     val resolver=getApplication<Application>().contentResolver
     val bytes=checkNotNull(resolver.openInputStream(uri)).use{stream->
      val output=java.io.ByteArrayOutputStream();val buffer=ByteArray(8192);var total=0
      while(true){val n=stream.read(buffer);if(n<0)break;total+=n;require(total<=SealedFile.maxPlain+49);output.write(buffer,0,n)};output.toByteArray()
     }
     val chars=password.toCharArray();val raw=try{SealedFile.decrypt(bytes,chars)}finally{chars.fill('\u0000')}
-    try{BackupCodec.decode(raw)}finally{raw.fill(0)}
+    try{BackupCodec.decode(raw) to BackupCodec.settings(raw)}finally{raw.fill(0)}
    }
+   restorePreview=bundle.first;restoreSettings=bundle.second
   }
  }
- fun dismissRestore(){restorePreview=null}
+ fun dismissRestore(){restorePreview=null;restoreSettings=null}
  fun restore(merge:Boolean=false){
   val preview=restorePreview?:return
-  perform{withContext(Dispatchers.IO){if(merge)checkNotNull(repo).merge(preview)else checkNotNull(repo).replace(preview)};restorePreview=null;refresh();syncInboxConfig();message=t("تمت الاستعادة","Backup restored")}
+  perform{withContext(Dispatchers.IO){if(merge)checkNotNull(repo).merge(preview)else checkNotNull(repo).replace(preview)};restorePreview=null;if(!merge)restoreSettings?.let(::restorePortableSettings);restoreSettings=null;refresh();syncInboxConfig();message=t("تمت الاستعادة","Backup restored")}
  }
  override fun onCleared(){db?.close();super.onCleared()}
 }

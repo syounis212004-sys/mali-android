@@ -25,7 +25,7 @@ class MainActivity:FragmentActivity(){
   super.onCreate(savedInstanceState);enableEdgeToEdge()
   window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
   if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false)
-  model=ViewModelProvider(this)[MaliViewModel::class.java]
+  model=ViewModelProvider(this)[MaliViewModel::class.java];BackupReminder.ensure(this)
   setContent{val allow=model.screenshotsAllowed&&!model.locked;SideEffect{applyPrivacy(allow)};MaliApp(model){pickingDocument=it}}
  }
  private fun applyPrivacy(allow:Boolean=model.screenshotsAllowed&&!model.locked){if(allow&&lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)else window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)}

@@ -5,7 +5,7 @@ import org.json.JSONObject
 object BackupCodec{
  private fun array(items:List<JSONObject>)=JSONArray().apply{items.forEach{put(it)}}
  private fun objects(a:JSONArray,limit:Int):List<JSONObject>{require(a.length()<=limit);return (0 until a.length()).map{a.getJSONObject(it)}}
- fun encode(s:Snapshot):ByteArray=JSONObject().put("format",2)
+ fun encode(s:Snapshot,settings:JSONObject=JSONObject()):ByteArray=JSONObject().put("format",2).put("settings",settings)
   .put("accounts",array(s.accounts.map{JSONObject().put("id",it.id).put("name",it.name).put("currency",it.currency).put("type",it.type)}))
   .put("entries",array(s.entries.map{EntryJson.encode(it)}))
   .put("budgets",array(s.budgets.map{JSONObject().put("id",it.id).put("category",it.category).put("currency",it.currency).put("minor",it.minor.toString())}))
@@ -18,6 +18,7 @@ object BackupCodec{
   .put("quick",array(s.quick.map{JSONObject().put("id",it.id).put("name",it.name).put("account",it.accountId).put("kind",it.kind).put("minor",it.minor.toString()).put("category",it.category)}))
   .put("splits",array(s.splits.map{JSONObject().put("id",it.id).put("entry",it.entryId).put("category",it.category).put("minor",it.minor.toString())}))
   .put("revisions",array(s.revisions.map{JSONObject().put("id",it.id).put("entry",it.entryId).put("previous",it.previous).put("date",it.date.toString()).put("action",it.action)})).toString().toByteArray(Charsets.UTF_8)
+ fun settings(b:ByteArray):JSONObject=JSONObject(b.toString(Charsets.UTF_8)).optJSONObject("settings")?:JSONObject()
  private fun optional(o:JSONObject,k:String)=if(o.isNull(k))null else o.getString(k)
  fun decode(b:ByteArray):Snapshot{
   val root=JSONObject(b.toString(Charsets.UTF_8));require(root.getInt("format") in 1..2)

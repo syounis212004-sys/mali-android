@@ -240,6 +240,9 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
 }
 @Composable private fun Settings(vm:MaliViewModel,lab:()->Unit,bank:()->Unit,ledger:()->Unit,security:()->Unit,documentActive:(Boolean)->Unit){
  var pass by remember{mutableStateOf("")};var action by remember{mutableStateOf("")}
+ var reminderPending by remember{mutableIntStateOf(0)}
+ val reminderPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)vm.updateBackupReminder(reminderPending)}
+ val context=androidx.compose.ui.platform.LocalContext.current
  val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->documentActive(false);if(uri!=null)vm.export(uri,pass);pass="";action=""}
  val import=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->documentActive(false);if(uri!=null)vm.import(uri,pass);pass="";action=""}
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
@@ -257,6 +260,9 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
   Text(vm.t("ملف محلي مشفر بكلمة مرور. يمكن الدمج أو الاستبدال بعد المعاينة.","Local password-encrypted file. Merge or replace after preview."),style=MaterialTheme.typography.bodySmall)
   Button(onClick={action="export"},modifier=Modifier.fillMaxWidth(),enabled=!vm.busy){Text(vm.t("تصدير نسخة مشفرة","Export encrypted backup"))}
   OutlinedButton(onClick={action="import"},modifier=Modifier.fillMaxWidth(),enabled=!vm.busy){Text(vm.t("استعادة نسخة","Restore backup"))}
+  Text(vm.t("تذكير النسخ الاحتياطي (التصدير يدوي فقط)","Backup reminder (manual export only)"),style=MaterialTheme.typography.titleSmall)
+  Choice(listOf("0" to vm.t("إيقاف","Off"),"7" to vm.t("أسبوع","Weekly"),"14" to vm.t("أسبوعان","2 weeks"),"30" to vm.t("شهري","Monthly")),vm.backupReminderDays.toString()){v->val days=v.toInt();if(days>0&&android.os.Build.VERSION.SDK_INT>=33&&context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){reminderPending=days;reminderPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}else vm.updateBackupReminder(days)}
+  Text(vm.t("اختر مجلدًا محليًا في منتقي الملفات؛ اختيار مزود سحابي قد يزامن الملف خارج مالي.","Choose a local folder in the system picker; cloud providers may sync the file outside Mali."),style=MaterialTheme.typography.bodySmall)
   HorizontalDivider();Text(vm.t("الخصوصية","Privacy"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
   Text(vm.t("لقطات الشاشة معطلة. قفل عند مغادرة التطبيق. لا يوجد إذن إنترنت. قراءة الرسائل اختيارية.","Screenshots disabled. Locks on exit. No Internet permission. SMS is opt-in."))
   OutlinedButton(onClick={vm.lock()},modifier=Modifier.fillMaxWidth()){Text(vm.t("قفل الخزنة الآن","Lock vault now"))}

@@ -33,7 +33,14 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   fun suggestedCategory(s:Snapshot,e:BankEvent,p:BankResult.Candidate?):String{
    val body=e.body?:return ""
    return s.templates.firstOrNull{it.id==BankParser.template(e.sender,body)}?.category
-    ?:p?.let{candidate->candidate.merchant.takeIf{it.isNotBlank()}?.let{m->s.templates.firstOrNull{it.id==BankParser.merchantKey(e.sender,m,candidate.amount.currency)}?.category}}.orEmpty()
+    ?:p?.let{candidate->candidate.merchant.takeIf{it.isNotBlank()}?.let{m->s.templates.firstOrNull{it.id==BankParser.merchantKey(e.sender,m,candidate.amount.currency)}?.category}}
+    ?:CategoryClassifier.suggest(p?.merchant?.ifBlank{body}?:body,s.sms.asReversed().mapNotNull{old->
+     if(old.sender!=e.sender||old.status!="POSTED")return@mapNotNull null
+     val entry=s.activeEntries.firstOrNull{it.id==old.entryId&&it.kind in listOf("EXPENSE","INCOME")}?:return@mapNotNull null
+     val oldBody=old.body?:return@mapNotNull null
+     val oldParsed=BankParser.parse(oldBody) as? BankResult.Candidate
+     CategoryExample(oldParsed?.merchant?.ifBlank{oldBody}?:oldBody,entry.category)
+    })?.category.orEmpty()
   }
  }
  suspend fun accept(s:IncomingSms){
@@ -109,12 +116,12 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   if(!same)entries.add(Entry(UUID.randomUUID().toString(),c.account.id,null,Kind.FX_IN.name,c.account.currency,c.parsed.amount.minor,"Internal bank transfer","",c.event.received,c.event.id,groupId=group))
   d.parsed.fee?.let{entries.add(Entry(UUID.randomUUID().toString(),d.account.id,null,Kind.EXPENSE.name,d.account.currency,it.minor,"Bank transfer fee","Bank fees",d.event.received,d.event.id+":fee",groupId=group))}
   val templates=if(learn)listOf(d,c).map{BankTemplate(BankParser.template(it.event.sender,checkNotNull(it.event.body)),it.event.sender,"",true)}else emptyList()
-  return bank.confirmTransfer(d.event.id,c.event.id,entries,outRef,inRef,templates)
+  return bank.confirmTransfer(d.event.id,c.event.id,entries,outRef,inRef,templates,d.parsed.balance?.minor,c.parsed.balance?.minor)
  }
  suspend fun confirmRefund(e:BankEvent,original:Entry,amount:Money):Boolean{
   val p=e.body?.let(BankParser::parse) as? BankResult.Candidate?:return false
   require(p.refund&&p.amount==amount&&original.currency==amount.currency.name)
   val ref=p.reference?.let{BankParser.referenceId(e.sender,original.accountId,"refund:"+it)}
-  return bank.confirmRefund(e.id,original.id,amount.minor,"Bank refund",ref)
+  return bank.confirmRefund(e.id,original.id,amount.minor,"Bank refund",ref,p.balance?.minor)
  }
 }

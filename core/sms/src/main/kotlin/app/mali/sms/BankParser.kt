@@ -5,7 +5,7 @@ import java.util.Locale
 sealed interface BankResult {
  data object Ignored:BankResult
  data class Review(val reason:String):BankResult
- data class Candidate(val amount:Money,val income:Boolean,val merchant:String,val suffix:String?,val reference:String?,val balance:Money?,val fee:Money?,val transfer:Boolean=false,val refund:Boolean=false):BankResult
+ data class Candidate(val amount:Money,val income:Boolean,val merchant:String,val suffix:String?,val reference:String?,val balance:Money?,val fee:Money?,val transfer:Boolean=false,val refund:Boolean=false,val originalReference:String?=null):BankResult
 }
 object BankParser {
  fun sender(value:String)=value.trim().uppercase(Locale.ROOT)
@@ -51,9 +51,12 @@ object BankParser {
   val amount=fields["amount"]?:return BankResult.Review("amount")
   if(amount.minor<=0||fields.values.any{it.currency!=amount.currency})return BankResult.Review("currency/amount")
   val suffix=Regex("(?i)(?:ending(?: in)?|last four|المنتهي(?:ة)?\\s*(?:بـ|ب)?|المُنتهية|מסתיים)\\s*[:#* ]*([0-9]{4})(?![0-9])").find(t)?.groupValues?.get(1)
-  val ref=referenceRegex.find(t)?.groupValues?.get(1)
+  val references=referenceRegex.findAll(t).toList()
+  val originalPattern=Regex("(?i)(?:original|purchase|الأصلي|الاصلية|מקורי)\\s*$")
+  val original=references.firstOrNull{originalPattern.containsMatchIn(t.substring(0,it.range.first).takeLast(40))}?.groupValues?.get(1)
+  val ref=references.firstOrNull{!originalPattern.containsMatchIn(t.substring(0,it.range.first).takeLast(40))}?.groupValues?.get(1)
   val merchant=Regex("(?i)(?:\\bat\\b|\\bfrom\\b|لدى|בית העסק)\\s+([^.;\\n]{1,100})").find(t)?.groupValues?.get(1)?.trim().orEmpty()
-  return BankResult.Candidate(amount,incoming,merchant,suffix,ref,fields["balance"],fields["fee"],transfer,refund)
+  return BankResult.Candidate(amount,incoming,merchant,suffix,ref,fields["balance"],fields["fee"],transfer,refund,original)
  }
  private fun hash(s:String)=MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
  fun eventId(sender:String,date:Long,body:String)=hash(sender(sender)+"\u0000"+date+"\u0000"+body)
