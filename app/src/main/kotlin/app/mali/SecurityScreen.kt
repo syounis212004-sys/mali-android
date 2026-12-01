@@ -15,7 +15,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 @Composable fun SecurityScreen(vm:MaliViewModel){
- val activity=LocalContext.current as? MainActivity
+ val activity=androidx.activity.compose.LocalActivity.current as? MainActivity
  var action by remember{mutableStateOf("")};var pin by remember{mutableStateOf("")};var confirm by remember{mutableStateOf("")}
  var trash by remember{mutableStateOf(vm.trashDays.toString())}
  var noticeKey by remember{mutableStateOf("")}

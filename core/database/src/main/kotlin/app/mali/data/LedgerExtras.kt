@@ -64,31 +64,38 @@ class LedgerExtras(private val db:MaliDatabase){
   require(parts.fold(BigInteger.ZERO){a,p->a+BigInteger.valueOf(p.second)}==BigInteger.valueOf(e.minor))
   dao.clearEntrySplits(entryId);parts.forEach{dao.insertSplit(ExpenseSplit(id(),entryId,it.first,it.second))}
  }
- private fun editable(s:Snapshot,e:Entry){require(e.groupId==null&&e.source==null&&e.relatedId==null&&s.entries.none{it.relatedId==e.id}&&s.splits.none{it.entryId==e.id}){"Linked transactions cannot be changed separately"}}
+ private fun editable(s:Snapshot,e:Entry){require(canTrash(s,e)){"Linked transactions cannot be deleted separately"}}
+ private suspend fun redactEntryReference(e:Entry,s:Snapshot){
+  s.sms.filter{it.entryId==e.id}.forEach{dao.updateSms(it.copy(entryId=null,body=null,reason="deleted"))}
+  dao.clearEntrySplits(e.id);dao.clearEntryRevisions(e.id);dao.deleteEntry(e.id)
+ }
  private suspend fun revise(old:Entry,new:Entry,action:String,s:Snapshot){
   JournalRepository.validateEntry(new,s.accounts)
-  JournalRepository.validateTotals(s.accounts,s.entries.map{if(it.id==new.id)new else it})
+  JournalRepository.validateSnapshot(s.copy(entries=s.entries.map{if(it.id==new.id)new else it}))
   dao.insertRevision(EntryRevision(id(),old.id,EntryJson.encode(old).toString(),System.currentTimeMillis(),action));dao.updateEntry(new)
  }
  suspend fun edit(entryId:String,title:String,minor:Long,category:String,notes:String)=db.withTransaction{
-  val s=repo.snapshot();val e=s.activeEntries.single{it.id==entryId};editable(s,e);require(title.isNotBlank()&&title.length<=150&&category.length<=100&&notes.length<=1000)
+  val s=repo.snapshot();val e=s.activeEntries.single{it.id==entryId};require(minor==e.minor||canChangeAmount(s,e));require(title.isNotBlank()&&title.length<=150&&category.length<=100&&notes.length<=1000)
   revise(e,e.copy(title=title,minor=minor,category=category,notes=notes),"EDIT",s)
+  s.sms.filter{it.entryId==e.id}.forEach{event->dao.updateSms(event.copy(reason="corrected"));if(minor!=e.minor)s.templates.filter{it.sender==event.sender&&it.auto}.forEach{dao.putTemplate(it.copy(auto=false))}}
  }
  suspend fun trash(entryId:String)=db.withTransaction{val s=repo.snapshot();val e=s.activeEntries.single{it.id==entryId};editable(s,e);revise(e,e.copy(deletedAt=System.currentTimeMillis()),"TRASH",s)}
  suspend fun restore(entryId:String)=db.withTransaction{val s=repo.snapshot();val e=s.entries.single{it.id==entryId};require(e.deletedAt!=null);editable(s,e);revise(e,e.copy(deletedAt=null),"RESTORE",s)}
  suspend fun undo(entryId:String)=db.withTransaction{
-  val s=repo.snapshot();val e=s.entries.single{it.id==entryId};editable(s,e)
+  val s=repo.snapshot();val e=s.entries.single{it.id==entryId}
   val rev=s.revisions.filter{it.entryId==entryId}.maxByOrNull{it.date}?:error("No revision")
-  val before=EntryJson.decode(JSONObject(rev.previous));require(before.id==entryId);revise(e,before,"UNDO",s)
+  val before=EntryJson.decode(JSONObject(rev.previous));require(before.id==entryId&&(before.minor==e.minor||canChangeAmount(s,e))&&(before.deletedAt==e.deletedAt||canTrash(s,e)));revise(e,before,"UNDO",s)
  }
- suspend fun erase(entryId:String)=db.withTransaction{val s=repo.snapshot();val e=s.entries.single{it.id==entryId};require(e.deletedAt!=null);editable(s,e);dao.clearEntryRevisions(e.id);dao.deleteEntry(e.id)}
+ suspend fun erase(entryId:String)=db.withTransaction{val s=repo.snapshot();val e=s.entries.single{it.id==entryId};require(e.deletedAt!=null);editable(s,e);redactEntryReference(e,s)}
  suspend fun purgeExpired(before:Long)=db.withTransaction{
   val s=repo.snapshot()
   for(e in s.entries.filter{it.deletedAt!=null&&it.deletedAt<before}){
-   editable(s,e);dao.clearEntryRevisions(e.id);dao.deleteEntry(e.id)
+   if(canTrash(s,e))redactEntryReference(e,s)
   }
  }
  companion object{
+  fun canTrash(s:Snapshot,e:Entry):Boolean=e.groupId==null&&s.entries.none{it.relatedId==e.id}&&e.source?.endsWith(":fee")!=true&&(e.source==null||s.entries.none{it.source==e.source+":fee"})
+  fun canChangeAmount(s:Snapshot,e:Entry):Boolean=canTrash(s,e)&&s.splits.none{it.entryId==e.id}&&!(e.source!=null&&e.kind=="TRANSFER")
   fun validateRate(r:FxQuote){require(r.base!=r.counter&&r.rate.length in 1..50&&r.rate.matches(Regex("[0-9]+(?:\\.[0-9]{1,12})?")));Currency.valueOf(r.base);Currency.valueOf(r.counter);LocalDate.parse(r.day);require(BigDecimal(r.rate).signum()>0)}
   fun converted(s:Snapshot,base:Currency,day:LocalDate):Money?{
    var total=BigDecimal.ZERO

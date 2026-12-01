@@ -43,7 +43,7 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
 @Composable private fun LockScreen(vm:MaliViewModel){
  var pin by remember{mutableStateOf("")};var confirm by remember{mutableStateOf("")}
  var recovery by remember{mutableStateOf(false)};var token by remember{mutableStateOf("")};var newPin by remember{mutableStateOf("")};var newConfirm by remember{mutableStateOf("")}
- val activity=androidx.compose.ui.platform.LocalContext.current as? MainActivity
+ val activity=androidx.activity.compose.LocalActivity.current as? MainActivity
  Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
   Icon(Icons.Default.AccountBalanceWallet,null,Modifier.size(60.dp),tint=MaterialTheme.colorScheme.primary)
   Text(vm.t("مالي","MALI"),style=MaterialTheme.typography.displaySmall,fontWeight=FontWeight.Bold)

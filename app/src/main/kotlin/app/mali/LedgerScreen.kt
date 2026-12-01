@@ -114,26 +114,27 @@ private fun Money.decimal()=BigDecimal.valueOf(minor,currency.scale).toPlainStri
 }
 @Composable private fun LedgerEntryDialog(vm:MaliViewModel,e:Entry,close:()->Unit){
  val s=vm.snapshot;val c=Currency.valueOf(e.currency)
- val editable=e.groupId==null&&e.source==null&&e.relatedId==null&&s.entries.none{it.relatedId==e.id}&&s.splits.none{it.entryId==e.id}
+ val editable=LedgerExtras.canTrash(s,e)
+ val changeAmount=LedgerExtras.canChangeAmount(s,e)
  var mode by remember{mutableStateOf("VIEW")};var title by remember{mutableStateOf(e.title)};var value by remember{mutableStateOf(Money(c,e.minor).decimal())};var cat by remember{mutableStateOf(e.category)};var notes by remember{mutableStateOf(e.notes)};var partCat by remember{mutableStateOf("")};var partValue by remember{mutableStateOf("")};var partCat2 by remember{mutableStateOf("")};var partValue2 by remember{mutableStateOf("")}
  AlertDialog(onDismissRequest=close,title={Text(e.title)},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text(vm.amount(Money(c,e.minor)),style=MaterialTheme.typography.headlineSmall)
   if(vm.hidden){Text(vm.t("أظهر المبالغ قبل تعديل الحركة.","Show amounts before editing."));return@Column}
   when(mode){
-   "EDIT"->{OutlinedTextField(title,{title=it.take(150)},label={Text(vm.t("الوصف","Title"))});OutlinedTextField(value,{value=it.take(40)},label={Text(vm.t("المبلغ","Amount"))});OutlinedTextField(cat,{cat=it.take(100)},label={Text(vm.t("التصنيف","Category"))});OutlinedTextField(notes,{notes=it.take(1000)},label={Text(vm.t("ملاحظات","Notes"))})}
+   "EDIT"->{OutlinedTextField(title,{title=it.take(150)},label={Text(vm.t("الوصف","Title"))});OutlinedTextField(value,{value=it.take(40)},label={Text(vm.t("المبلغ","Amount"))},enabled=changeAmount);OutlinedTextField(cat,{cat=it.take(100)},label={Text(vm.t("التصنيف","Category"))});OutlinedTextField(notes,{notes=it.take(1000)},label={Text(vm.t("ملاحظات","Notes"))})}
    "REFUND"->OutlinedTextField(value,{value=it.take(40)},label={Text(vm.t("مبلغ الاسترداد","Refund amount"))})
    "SPLIT"->{OutlinedTextField(partCat,{partCat=it.take(100)},label={Text(vm.t("التصنيف الأول","First category"))});OutlinedTextField(partValue,{partValue=it.take(40)},label={Text(vm.t("المبلغ الأول","First amount"))});OutlinedTextField(partCat2,{partCat2=it.take(100)},label={Text(vm.t("التصنيف الثاني","Second category"))});OutlinedTextField(partValue2,{partValue2=it.take(40)},label={Text(vm.t("المبلغ الثاني","Second amount"))})}
    "ERASE"->Text(vm.t("حذف نهائي للحركة وسجل تعديلاتها. لا يمكن التراجع.","Permanently delete this entry and its history. Cannot undo."))
    else->{
     if(e.deletedAt!=null){TextButton(onClick={vm.advanced{it.restore(e.id)};close()}){Text(vm.t("استعادة","Restore"))};TextButton(onClick={mode="ERASE"}){Text(vm.t("حذف نهائي","Delete forever"))}}
     else{
-     if(editable){TextButton(onClick={mode="EDIT"}){Text(vm.t("تعديل","Edit"))};TextButton(onClick={vm.advanced{it.trash(e.id)};close()}){Text(vm.t("نقل إلى السلة","Move to trash"))}}
+     TextButton(onClick={mode="EDIT"}){Text(vm.t("تعديل","Edit"))};if(editable){TextButton(onClick={vm.advanced{it.trash(e.id)};close()}){Text(vm.t("نقل إلى السلة","Move to trash"))}}
      if(e.kind=="EXPENSE"&&e.groupId==null&&s.splits.none{it.entryId==e.id})TextButton(onClick={mode="REFUND";value=""}){Text(vm.t("استرداد جزئي","Partial refund"))}
      if(e.kind=="EXPENSE"&&s.activeEntries.none{it.relatedId==e.id})TextButton(onClick={mode="SPLIT"}){Text(vm.t("تقسيم التصنيف","Split categories"))}
     }
-    if(editable&&s.revisions.any{it.entryId==e.id})TextButton(onClick={vm.advanced{it.undo(e.id)};close()}){Text(vm.t("التراجع عن آخر تعديل","Undo latest change"))}
+    if(s.revisions.any{it.entryId==e.id})TextButton(onClick={vm.advanced{it.undo(e.id)};close()}){Text(vm.t("التراجع عن آخر تعديل","Undo latest change"))}
     s.revisions.filter{it.entryId==e.id}.take(10).forEach{r->Text(r.action+" • "+java.time.Instant.ofEpochMilli(r.date).toString(),style=MaterialTheme.typography.labelSmall)}
-    if(!editable)Text(vm.t("الحركة المرتبطة لا تُعدّل أو تُحذف منفردة لحماية الترابط.","Linked entries cannot be edited or deleted separately."))
+    if(!editable)Text(vm.t("يمكن تعديل الوصف والتصنيف، ولا تُحذف الحركة المرتبطة منفردة لحماية الترابط.","Linked entry metadata can be edited, but the entry cannot be deleted separately."))
    }
   }
  }},confirmButton={if(mode!="VIEW")TextButton(onClick={vm.advanced{x->when(mode){"EDIT"->x.edit(e.id,title,Money.parse(value,c).minor,cat,notes);"REFUND"->x.refund(e.id,Money.parse(value,c),vm.t("استرداد","Refund"));"SPLIT"->x.split(e.id,listOf(partCat to Money.parse(partValue,c).minor,partCat2 to Money.parse(partValue2,c).minor));"ERASE"->x.erase(e.id);else->Unit}};close()},enabled=!vm.busy&&!vm.hidden){Text(vm.t("تأكيد","Confirm"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إغلاق","Close"))}})

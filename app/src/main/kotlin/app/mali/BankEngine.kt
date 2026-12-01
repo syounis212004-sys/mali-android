@@ -87,7 +87,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   val p=e.body?.let(BankParser::parse) as? BankResult.Candidate
   require(p?.transfer!=true&&p?.refund!=true)
   val matches=p!=null&&p.amount==amount&&p.income==income
-  val ref=p?.reference?.takeIf{matches}?.let{BankParser.referenceId(e.sender,a.id,it)}
+  val ref=p?.reference?.let{BankParser.referenceId(e.sender,a.id,it)}
   val entry=Entry(UUID.randomUUID().toString(),a.id,null,if(income)Kind.INCOME.name else Kind.EXPENSE.name,a.currency,amount.minor,title.take(150),category.take(100),e.received,e.id)
   val fee=p?.fee?.takeIf{matches&&it.minor>0}?.let{Entry(UUID.randomUUID().toString(),a.id,null,Kind.EXPENSE.name,a.currency,it.minor,"Bank fee","Bank fees",e.received,e.id+":fee")}
   val templates=if(learn&&matches&&e.body!=null){

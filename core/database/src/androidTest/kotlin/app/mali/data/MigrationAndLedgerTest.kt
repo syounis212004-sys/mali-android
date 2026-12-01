@@ -63,4 +63,18 @@ class MigrationAndLedgerTest{
    val s=repo.snapshot();assertEquals(1,s.entries.size);assertEquals("REVIEW",s.sms.single{it.id==second}.status);assertEquals("reference conflict",s.sms.single{it.id==second}.reason)
   }finally{db.close();ctx.deleteDatabase(name)}
  }
+
+ @Test fun correctionAndFinalErasePreserveSmsIdentity()=runBlocking{
+  val ctx=InstrumentationRegistry.getInstrumentation().targetContext;val name="test-correction-"+System.nanoTime()+".db";val db=MaliDatabase.open(ctx,ByteArray(32){8},name)
+  try{
+   val repo=JournalRepository(db);val bank=BankRepository(db);val extras=LedgerExtras(db)
+   repo.addAccount(Account("a","Synthetic","ILS","BANK"),null)
+   val id="c".repeat(64);val event=BankEvent(id,"DEMO","Purchase ILS 10",1)
+   bank.capture(event);bank.confirm(id,Entry("e","a",null,"EXPENSE","ILS",1000,"Synthetic","Food",1,id),null,"ref",emptyList())
+   extras.edit("e","Corrected",1100,"Food","");assertEquals(1100L,repo.snapshot().entries.single().minor)
+   extras.undo("e");assertEquals(1000L,repo.snapshot().entries.single().minor)
+   extras.trash("e");assertTrue(repo.snapshot().activeEntries.isEmpty());extras.restore("e");assertEquals(1,repo.snapshot().activeEntries.size)
+   extras.trash("e");extras.erase("e");val s=repo.snapshot();assertTrue(s.entries.isEmpty());assertNull(s.sms.single().entryId);assertEquals("ref",s.sms.single().referenceKey);assertFalse(bank.capture(event));JournalRepository.validateSnapshot(s)
+  }finally{db.close();ctx.deleteDatabase(name)}
+ }
 }

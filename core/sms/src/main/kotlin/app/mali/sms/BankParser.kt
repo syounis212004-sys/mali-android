@@ -10,7 +10,7 @@ sealed interface BankResult {
 object BankParser {
  fun sender(value:String)=value.trim().uppercase(Locale.ROOT)
  fun normalize(body:String)=body.map{c->when(c){in '٠'..'٩'->'0'+(c-'٠');in '۰'..'۹'->'0'+(c-'۰');'٫'->'.';'٬'->',';else->c}}.joinToString("").replace(Regex("[\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]"),"").trim()
- private val sensitivePattern=Regex("(?i)\\bOTP\\b|verification\\s+code|one[ -]?time (?:password|code)|security code|login code|confirmation code|do not share (?:this|your) code|رمزك|كود (?:التحقق|التأكيد|الدخول)|رمز\\s*(?:التحقق|التأكيد|الدخول)|كلمة مرور|קוד\\s*(?:אימות|חד פעמי)|advertisement|special offer|إعلان|عرض ترويجي|פרסומת")
+ private val sensitivePattern=Regex("(?i)\\bOTP\\b|verification\\s+code|one[ -]?time (?:password|code)|security code|passcode|authentication code|login code|confirmation code|do not share (?:this|your) code|رمزك|رمز الأمان|الرقم السري|كود (?:التحقق|التأكيد|الدخول)|رمز\\s*(?:التحقق|التأكيد|الدخول)|كلمة مرور|קוד\\s*(?:אימות|חד פעמי)|advertisement|special offer|إعلان|عرض ترويجي|פרסומת")
  fun sensitive(body:String)=sensitivePattern.containsMatchIn(normalize(body))
  private val token="ILS|NIS|USD|JOD|₪|شيكل|دولار|دينار|ש[\"״]ח|\\$"
  private val number="[+-]?[0-9][0-9,]*(?:\\.[0-9]+)?"
