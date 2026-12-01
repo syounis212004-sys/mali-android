@@ -170,6 +170,52 @@
         ]
       ],
       "license": "LICENSE.txt"
+    },
+    {
+      "repo": "chrisbanes/skills",
+      "sha": "e2555f13103e94b066df9c1235288358538e4e7e",
+      "paths": [
+        [
+          "skills/using-chrisbanes-skills",
+          "using-chrisbanes-skills"
+        ],
+        [
+          "skills/compose-animations",
+          "compose-animations"
+        ],
+        [
+          "skills/compose-component-design",
+          "compose-component-design"
+        ],
+        [
+          "skills/compose-state-and-effects",
+          "compose-state-and-effects"
+        ],
+        [
+          "skills/compose-ui-testing-patterns",
+          "compose-ui-testing-patterns"
+        ],
+        [
+          "skills/kotlin-concurrency-and-flow",
+          "kotlin-concurrency-and-flow"
+        ],
+        [
+          "skills/gradle-run",
+          "gradle-run"
+        ]
+      ],
+      "license": "LICENSE"
+    },
+    {
+      "repo": "wenubey/claude-android-skills",
+      "sha": "0032d9c68da3c78a31b2b3771f2603a0161e09cb",
+      "paths": [
+        [
+          "skills/wnb-compose-animation",
+          "wnb-compose-animation"
+        ]
+      ],
+      "license": "LICENSE"
     }
   ]
 }

@@ -16,7 +16,8 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 tools/ci/check_foundation.py
-      - run: python3 tools/skills/install.py --redistributable-only
+      - run: python3 tools/skills/install.py
+      - run: python3 tools/skills/install.py --check
       - run: python3 tools/ci/package.py --with-skills
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

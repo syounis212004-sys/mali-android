@@ -3,7 +3,7 @@ root=pathlib.Path(__file__).resolve().parents[2]
 for p in ["AGENTS.md","CLAUDE.md","GEMINI.md","skills/README.md","docs/PROJECT_MEMORY.md",".github/workflows/ci.yml","tools/skills/install.py"]:
     assert (root/p).is_file(),p
 lock=json.loads((root/"skills/skills.lock.json").read_text())
-assert len(lock["sources"])==7
+assert len(lock["sources"])==9
 for s in lock["sources"]: assert re.fullmatch("[0-9a-f]{40}",s["sha"]),s
 for p in (root/".agents/skills").glob("mali-*/SKILL.md"): assert p.read_text().startswith("---\nname:")
 assert len(list((root/".agents/skills").glob("mali-*/SKILL.md")))==5
