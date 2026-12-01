@@ -12,6 +12,10 @@ class BankRepository(private val db:MaliDatabase){
  suspend fun sender(s:BankSender)=db.withTransaction{
   require(s.id.length in 1..100&&s.address.length in 1..100&&(s.accountId==null||dao.accounts().any{it.id==s.accountId}));dao.putSender(s)
  }
+ suspend fun createMappedAccount(a:Account,s:BankSender)=db.withTransaction{
+  require(s.accountId==a.id&&s.id.length in 1..100&&s.address.length in 1..100)
+  ledger.addAccount(a,null);dao.putSender(s)
+ }
  suspend fun removeSender(id:String)=db.withTransaction{dao.removeSender(id)}
  suspend fun capture(e:BankEvent):Boolean=db.withTransaction{dao.insertSms(e)!=-1L}
  suspend fun confirm(id:String,entry:Entry,fee:Entry?,referenceKey:String?,templates:List<BankTemplate>,opening:Entry?=null,reportedBalance:Long?=null):Boolean=db.withTransaction{

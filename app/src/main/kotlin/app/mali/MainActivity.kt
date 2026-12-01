@@ -26,9 +26,9 @@ class MainActivity:FragmentActivity(){
   window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
   if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false)
   model=ViewModelProvider(this)[MaliViewModel::class.java]
-  setContent{SideEffect{applyPrivacy()};MaliApp(model){pickingDocument=it}}
+  setContent{val allow=model.screenshotsAllowed&&!model.locked;SideEffect{applyPrivacy(allow)};MaliApp(model){pickingDocument=it}}
  }
- private fun applyPrivacy(){if(model.screenshotsAllowed&&!model.locked&&lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)else window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)}
+ private fun applyPrivacy(allow:Boolean=model.screenshotsAllowed&&!model.locked){if(allow&&lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)else window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)}
  override fun onResume(){super.onResume();applyPrivacy()}
  override fun onPause(){window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);super.onPause()}
  override fun onStart(){

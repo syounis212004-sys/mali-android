@@ -33,7 +33,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   fun suggestedCategory(s:Snapshot,e:BankEvent,p:BankResult.Candidate?):String{
    val body=e.body?:return ""
    return s.templates.firstOrNull{it.id==BankParser.template(e.sender,body)}?.category
-    ?:p?.merchant?.takeIf{it.isNotBlank()}?.let{m->s.templates.firstOrNull{it.id==BankParser.merchantKey(e.sender,m,p.amount.currency)}?.category}.orEmpty()
+    ?:p?.let{candidate->candidate.merchant.takeIf{it.isNotBlank()}?.let{m->s.templates.firstOrNull{it.id==BankParser.merchantKey(e.sender,m,candidate.amount.currency)}?.category}}.orEmpty()
   }
  }
  suspend fun accept(s:IncomingSms){
@@ -98,7 +98,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
  }
  suspend fun confirmPair(pair:BankPair,learn:Boolean):Boolean{
   val s=repo.snapshot()
-  val current=pair(s,pair.debit.event)?:return false
+  val current=BankEngine.pair(s,pair.debit.event)?:return false
   require(current.credit.event.id==pair.credit.event.id)
   val d=current.debit;val c=current.credit
   val outRef=BankParser.referenceId(d.event.sender,d.account.id,checkNotNull(d.parsed.reference))
