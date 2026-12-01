@@ -35,6 +35,12 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - run: test -d "$ANDROID_HOME/platforms/android-35" && test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+      - name: Diagnose Maven Central routes
+        run: |
+          for base in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+            printf '%s ' "$base"
+            curl -sS -L --max-time 12 -o /dev/null -w '%{http_code}\n' "$base/org/jetbrains/kotlin/kotlin-stdlib/1.9.24/kotlin-stdlib-1.9.24.pom" || true
+          done
       - run: test -f gradlew && test -f app/build.gradle.kts && chmod +x gradlew
       - run: ./gradlew :core:money:test :core:ledger:test :core:sms:test :core:security:test testDebugUnitTest --stacktrace
   lint:
@@ -55,6 +61,12 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - run: test -d "$ANDROID_HOME/platforms/android-35" && test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+      - name: Diagnose Maven Central routes
+        run: |
+          for base in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+            printf '%s ' "$base"
+            curl -sS -L --max-time 12 -o /dev/null -w '%{http_code}\n' "$base/org/jetbrains/kotlin/kotlin-stdlib/1.9.24/kotlin-stdlib-1.9.24.pom" || true
+          done
       - run: test -f gradlew && test -f app/build.gradle.kts && chmod +x gradlew
       - run: ./gradlew lintDebug --stacktrace
   emulator:
@@ -79,6 +91,12 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - run: test -d "$ANDROID_HOME/platforms/android-35" && test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+      - name: Diagnose Maven Central routes
+        run: |
+          for base in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+            printf '%s ' "$base"
+            curl -sS -L --max-time 12 -o /dev/null -w '%{http_code}\n' "$base/org/jetbrains/kotlin/kotlin-stdlib/1.9.24/kotlin-stdlib-1.9.24.pom" || true
+          done
       - run: test -f gradlew && test -f app/build.gradle.kts && chmod +x gradlew
       - name: Enable KVM
         run: |
@@ -110,6 +128,12 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - run: test -d "$ANDROID_HOME/platforms/android-35" && test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+      - name: Diagnose Maven Central routes
+        run: |
+          for base in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+            printf '%s ' "$base"
+            curl -sS -L --max-time 12 -o /dev/null -w '%{http_code}\n' "$base/org/jetbrains/kotlin/kotlin-stdlib/1.9.24/kotlin-stdlib-1.9.24.pom" || true
+          done
       - run: test -f gradlew && test -f app/build.gradle.kts && chmod +x gradlew
       - run: ./gradlew :app:assembleDebug --stacktrace
       - run: bash tools/ci/check_apk.sh app/build/outputs/apk/debug/app-debug.apk
@@ -165,6 +189,12 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - run: test -d "$ANDROID_HOME/platforms/android-35" && test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+      - name: Diagnose Maven Central routes
+        run: |
+          for base in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+            printf '%s ' "$base"
+            curl -sS -L --max-time 12 -o /dev/null -w '%{http_code}\n' "$base/org/jetbrains/kotlin/kotlin-stdlib/1.9.24/kotlin-stdlib-1.9.24.pom" || true
+          done
       - run: test -f gradlew && test -f app/build.gradle.kts && chmod +x gradlew
       - name: Build release unsigned
         run: ./gradlew :app:assembleRelease --stacktrace

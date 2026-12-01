@@ -8,3 +8,5 @@
 - Local Kotlin compiler + JVM executed 12 domain smoke assertions (exact amounts, ledger, multilingual SMS, ignored patterns, encrypted backup); all passed. This is not a substitute for Android CI or the JUnit suite.
 
 - Run 46693876500 reached Gradle, but the KSP plugin marker could not be resolved despite upstream publication. Use Kotlin's bundled KAPT processor for Room, as the working Halaqati build does; keep other dependency pins unchanged.
+
+- Run 46694388630 failed resolving dozens of published Maven Central dependencies (Kotlin reflect, annotations, ASM, Gson, etc.), not just KSP. Add canonical repo1 and Google's documented Central mirror; diagnose HTTP status for the same known POM from each route. No changes to runtime Internet policy.
