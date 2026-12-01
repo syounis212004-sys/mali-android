@@ -1,0 +1,28 @@
+package app.mali.ledger
+import app.mali.money.*
+import java.math.BigInteger
+enum class Kind{OPENING,INCOME,EXPENSE,TRANSFER}
+data class Posting(val accountId:String,val money:Money)
+data class Journal(val id:String,val kind:Kind,val amount:Money,val postings:List<Posting>){
+ init { require(id.isNotBlank() && postings.size>=2 && postings.all{it.accountId.isNotBlank() && it.money.currency==amount.currency}); require(postings.fold(BigInteger.ZERO){a,p->a+BigInteger.valueOf(p.money.minor)}==BigInteger.ZERO) }
+ companion object{
+  fun create(id:String,account:String,other:String?,kind:Kind,amount:Money):Journal{
+   require(account.isNotBlank() && !account.startsWith("@"))
+   require(kind==Kind.OPENING || amount.minor>0)
+   require(amount.minor!=Long.MIN_VALUE)
+   val first=if(kind==Kind.EXPENSE||kind==Kind.TRANSFER) -amount else amount
+   val counter=when(kind){Kind.OPENING->"@opening";Kind.INCOME->"@income";Kind.EXPENSE->"@expense";Kind.TRANSFER->{require(other!=null && other!=account && !other.startsWith("@") && other.isNotBlank());other}}
+   return Journal(id,kind,amount,listOf(Posting(account,first),Posting(counter,-first)))
+  }
+ }
+}
+object Ledger{
+ fun balance(account:String,currency:Currency,entries:List<Journal>):Money=Money(currency,entries.asSequence().flatMap{it.postings.asSequence()}.filter{it.accountId==account&&it.money.currency==currency}.fold(BigInteger.ZERO){a,p->a+BigInteger.valueOf(p.money.minor)}.toCheckedLong())
+ fun total(kind:Kind,currency:Currency,entries:List<Journal>):Money=Money(currency,entries.filter{it.kind==kind&&it.amount.currency==currency}.fold(BigInteger.ZERO){a,j->a+BigInteger.valueOf(j.amount.minor)}.toCheckedLong())
+}
+
+// BigInteger.longValueExact() is unavailable on Android API 29.
+private fun BigInteger.toCheckedLong(): Long {
+ if (bitLength() > 63) throw ArithmeticException("Money exceeds signed 64-bit range")
+ return toLong()
+}
