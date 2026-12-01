@@ -15,7 +15,7 @@ object BankParser {
  private val token="ILS|NIS|USD|JOD|₪|شيكل|دولار|دينار|ש[\"״]ח|\\$"
  private val number="[+-]?[0-9][0-9,]*(?:\\.[0-9]+)?"
  private val moneyPattern=Regex("(?i)(?:($token)\\s*($number)|($number)\\s*($token))(?![A-Za-z0-9])")
- private val balanceLabel=Regex("(?i)(?:available balance|remaining balance|balance|الرصيد(?: المتاح| المتبقي)?|יתרה(?: זמינה)?)\\s*[:=]?\\s*$")
+ private val balanceLabel=Regex("(?i)(?:available balance|remaining balance|balance|(?:الرصيد(?: المتاح| المتبقي| الحالي)?|رصيدك(?: الحالي| المتاح| المتبقي)?)|יתרה(?: זמינה)?)\\s*[:=]?\\s*$")
  private val feeLabel=Regex("(?i)(?:fee|fees|commission|رسوم|عمولة|עמלה)\\s*[:=]?\\s*$")
  private val credit=Regex("(?i)\\b(?:received|credited|deposit(?:ed)?)\\b|تم إيداع|تم استلام|إيداع|זיכוי")
  private val debit=Regex("(?i)\\b(?:purchase|paid|debited|debit)\\b|تم خصم|خصم|شراء|חיוב")
@@ -39,7 +39,13 @@ object BankParser {
   if(exceptional.containsMatchIn(t))return BankResult.Review("transfer/refund/pending")
   val transfer=transferMarker.containsMatchIn(t);val refund=refundMarker.containsMatchIn(t)
   if(transfer&&refund)return BankResult.Review("direction")
-  val incoming=credit.containsMatchIn(t)||(transfer&&transferIn.containsMatchIn(t))||refund;val outgoing=debit.containsMatchIn(t)||(transfer&&transferOut.containsMatchIn(t))
+  // A transfer notice with an amount followed by "to/from" has an explicit direction.
+  // A bare transfer without either direction remains in review.
+  val firstAmount=moneyPattern.find(t)
+  val walletTail=firstAmount?.takeIf{transfer&&Regex("^تم\\s+تحويل\\s*$").matches(t.substring(0,it.range.first))}?.let{t.substring(it.range.last+1).trim()}
+  val walletOut=walletTail?.let{Regex("^(?:إلى|الى|الی)\\s+").containsMatchIn(it)}==true
+  val walletIn=walletTail?.let{Regex("^من\\s+").containsMatchIn(it)}==true
+  val incoming=credit.containsMatchIn(t)||(transfer&&transferIn.containsMatchIn(t))||walletIn||refund;val outgoing=debit.containsMatchIn(t)||(transfer&&transferOut.containsMatchIn(t))||walletOut
   if(incoming==outgoing)return BankResult.Review("direction")
   val fields=mutableMapOf<String,Money>()
   for(m in moneyPattern.findAll(t)){
@@ -55,7 +61,8 @@ object BankParser {
   val originalPattern=Regex("(?i)(?:original|purchase|الأصلي|الاصلية|מקורי)\\s*$")
   val original=references.firstOrNull{originalPattern.containsMatchIn(t.substring(0,it.range.first).takeLast(40))}?.groupValues?.get(1)
   val ref=references.firstOrNull{!originalPattern.containsMatchIn(t.substring(0,it.range.first).takeLast(40))}?.groupValues?.get(1)
-  val merchant=Regex("(?i)(?:\\bat\\b|\\bfrom\\b|لدى|בית העסק)\\s+([^.;\\n]{1,100})").find(t)?.groupValues?.get(1)?.trim().orEmpty()
+  val walletParty=walletTail?.takeIf{walletOut||walletIn}?.replaceFirst(Regex("^(?:إلى|الى|الی|من)\\s+"),"")?.split(Regex("\\s+(?:رصيدك|الرصيد|رسوم|عمولة|مرجع|رقم العملية|[Rr]ef(?:erence)?)\\b|[;\\n]"),limit=2)?.firstOrNull()?.trim()?.trimEnd('.')?.replace(Regex("\\s+")," ")?.take(100)
+  val merchant=walletParty?:Regex("(?i)(?:\\bat\\b|\\bfrom\\b|لدى|בית העסק)\\s+([^.;\\n]{1,100})").find(t)?.groupValues?.get(1)?.trim().orEmpty()
   return BankResult.Candidate(amount,incoming,merchant,suffix,ref,fields["balance"],fields["fee"],transfer,refund,original)
  }
  private fun hash(s:String)=MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}

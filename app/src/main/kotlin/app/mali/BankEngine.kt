@@ -82,15 +82,15 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
    confirm(event,a,parsed.amount,parsed.income,parsed.merchant.ifBlank{"Bank transaction"},template.category,false)
   }
  }
- suspend fun confirm(e:BankEvent,a:Account,amount:Money,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false):Boolean{
+ suspend fun confirm(e:BankEvent,a:Account,amount:Money,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false,externalTransfer:Boolean=false):Boolean{
   require(amount.currency.name==a.currency&&amount.minor>0)
   val p=e.body?.let(BankParser::parse) as? BankResult.Candidate
-  require(p?.transfer!=true&&p?.refund!=true)
+  require(p?.refund!=true&&(!externalTransfer&&p?.transfer!=true||externalTransfer&&p?.transfer==true&&p.amount==amount&&p.income==income))
   val matches=p!=null&&p.amount==amount&&p.income==income
   val ref=p?.reference?.let{BankParser.referenceId(e.sender,a.id,it)}
   val entry=Entry(UUID.randomUUID().toString(),a.id,null,if(income)Kind.INCOME.name else Kind.EXPENSE.name,a.currency,amount.minor,title.take(150),category.take(100),e.received,e.id)
   val fee=p?.fee?.takeIf{matches&&it.minor>0}?.let{Entry(UUID.randomUUID().toString(),a.id,null,Kind.EXPENSE.name,a.currency,it.minor,"Bank fee","Bank fees",e.received,e.id+":fee")}
-  val templates=if(learn&&matches&&e.body!=null){
+  val templates=if(learn&&!externalTransfer&&matches&&e.body!=null){
    val body=checkNotNull(e.body);val first=BankTemplate(BankParser.template(e.sender,body),e.sender,category,true)
    val merchant=p?.merchant.orEmpty()
    listOf(first)+listOfNotNull(merchant.takeIf{it.isNotBlank()}?.let{BankTemplate(BankParser.merchantKey(e.sender,it,amount.currency),e.sender,category,false)})

@@ -210,6 +210,12 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
 @Composable private fun AccountDialog(vm:MaliViewModel,close:()->Unit){
  var name by remember{mutableStateOf("")};var opening by remember{mutableStateOf("")};var currency by remember{mutableStateOf("ILS")};var type by remember{mutableStateOf("BANK")}
  AlertDialog(onDismissRequest=close,title={Text(vm.t("حساب جديد","New account"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+  Text(vm.t("حسابات شائعة في فلسطين","Common accounts in Palestine"),style=MaterialTheme.typography.labelLarge)
+  Choice(listOf("BOP" to vm.t("بنك فلسطين","Bank of Palestine"),"JAWAL" to vm.t("جوال باي","Jawwal Pay"),"PALPAY" to vm.t("بال باي","PalPay")),when(name){vm.t("بنك فلسطين","Bank of Palestine")->"BOP";vm.t("جوال باي","Jawwal Pay")->"JAWAL";vm.t("بال باي","PalPay")->"PALPAY";else->""}){p->
+   name=when(p){"BOP"->vm.t("بنك فلسطين","Bank of Palestine");"JAWAL"->vm.t("جوال باي","Jawwal Pay");else->vm.t("بال باي","PalPay")}
+   type=if(p=="BOP")"BANK" else "WALLET"
+  }
+  Text(vm.t("اختر اسم مرسل SMS الفعلي لاحقًا من إدارة الرسائل.","Choose the actual SMS sender later in Bank SMS."),style=MaterialTheme.typography.bodySmall)
   OutlinedTextField(name,{name=it.take(100)},label={Text(vm.t("اسم الحساب","Account name"))},singleLine=true,modifier=Modifier.testTag("accountName"))
   Text(vm.t("العملة","Currency"));Choice(Currency.entries.map{it.name to it.name},currency){currency=it}
   Text(vm.t("النوع","Type"));Choice(listOf("BANK","WALLET","CASH","DEBT").map{it to typeLabel(vm,it)},type){type=it}

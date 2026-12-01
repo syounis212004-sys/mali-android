@@ -178,18 +178,41 @@ import java.math.BigDecimal
  }},confirmButton={TextButton(onClick={vm.createBankAccount(e,name,type);close()},enabled=name.isNotBlank()&&!vm.busy){Text(vm.t("إنشاء وربط","Create & link"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
 }
 @Composable private fun TransferReview(vm:MaliViewModel,e:BankEvent,close:()->Unit){
+ val parsed=e.body?.let(BankParser::parse) as? BankResult.Candidate?:return
  val pair=BankEngine.pair(vm.snapshot,e)
+ val mapped=BankEngine.mapping(vm.snapshot,e.sender,parsed)
+ val accounts=vm.snapshot.accounts.filter{it.currency==parsed.amount.currency.name}
  var learn by remember{mutableStateOf(false)}
- AlertDialog(onDismissRequest=close,title={Text(vm.t("مطابقة التحويل الداخلي","Internal transfer match"))},text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
-  if(pair==null)Text(vm.t("لم توجد رسالة مقابلة مؤكدة. اربط حسابي الإرسال والاستقبال، ثم استورد الرسالتين. لن يُحتسب التحويل دخلًا أو مصروفًا تلقائيًا.","No unique matching message. Link both accounts and import both sides. A transfer will not be posted as income or expense."))
-  else{
+ var external by remember{mutableStateOf(false)}
+ var accountId by remember{mutableStateOf(mapped?.accountId.orEmpty())}
+ var category by remember{mutableStateOf("")}
+ var opening by remember{mutableStateOf(false)}
+ val a=accounts.firstOrNull{it.id==accountId}
+ val canOpen=a!=null&&parsed.balance!=null&&parsed.fee==null&&vm.snapshot.entries.none{it.accountId==a.id||it.otherId==a.id}
+ AlertDialog(onDismissRequest=close,title={Text(vm.t("مراجعة التحويل","Review transfer"))},text={Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  Text(vm.amount(parsed.amount),style=MaterialTheme.typography.headlineSmall)
+  Text(if(parsed.income)vm.t("تحويل وارد","Incoming transfer")else vm.t("تحويل صادر","Outgoing transfer"))
+  if(!vm.hidden&&parsed.merchant.isNotBlank())Text(vm.t("الطرف الآخر: ","Counterparty: ")+parsed.merchant)
+  parsed.balance?.let{Text(vm.t("الرصيد بعد العملية: ","Reported balance: ")+vm.amount(it))}
+  parsed.fee?.let{Text(vm.t("العمولة: ","Fee: ")+vm.amount(it))}
+  if(pair==null){
+   Text(vm.t("لا توجد رسالة مقابلة مؤكدة. إن كان هذا تحويلًا لشخص آخر أو منه، يمكنك تسجيله كدخل أو مصروف. إن كان بين حساباتك، اتركه للمطابقة.","No confirmed matching message. If this transfer is to or from someone else, record it as income or expense. If it is between your own accounts, leave it for matching."))
+   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Checkbox(external,{external=it});Text(vm.t(if(parsed.income)"أؤكد أن التحويل من طرف خارجي ويعد دخلًا" else "أؤكد أن التحويل لطرف خارجي ويعد مصروفًا",if(parsed.income)"I confirm external income" else "I confirm external expense"))}
+   if(external&&!vm.hidden){
+    Text(vm.t("الحساب","Account"))
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){accounts.forEach{x->FilterChip(accountId==x.id,{accountId=x.id;opening=false},{Text(x.name)})}}
+    if(accounts.isEmpty())Text(vm.t("أضف حسابًا بالعملة نفسها أولًا.","Add an account in the same currency first."))
+    OutlinedTextField(category,{category=it.take(100)},label={Text(vm.t("التصنيف","Category"))},singleLine=true)
+    if(canOpen)Row(verticalAlignment=Alignment.CenterVertically){Checkbox(opening,{opening=it});Text(vm.t("أؤكد اقتراح الرصيد الافتتاحي من الرسالة","Confirm inferred opening balance"))}
+   }
+  }else{
    Text(pair.debit.account.name+" → "+pair.credit.account.name)
    Text(vm.t("الخصم: ","Debit: ")+vm.amount(pair.debit.parsed.amount));Text(vm.t("الإيداع: ","Credit: ")+vm.amount(pair.credit.parsed.amount))
    pair.debit.parsed.fee?.let{Text(vm.t("العمولة: ","Fee: ")+vm.amount(it))}
    Text(vm.t("تطابق المرجع والاتجاه والحسابان. التحويل لا يضاف إلى إجمالي الدخل أو المصروف.","Reference, direction and accounts match. Transfer is excluded from income and expenses."))
    Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("اعتماد القالب للمطابقة المستقبلية","Approve templates for future matching"),modifier=Modifier.weight(1f));Checkbox(learn,{learn=it})}
   }
- }},confirmButton={TextButton(onClick={pair?.let{vm.confirmBankPair(it,learn)};close()},enabled=pair!=null&&!vm.hidden&&!vm.busy){Text(vm.t("تأكيد التحويل","Confirm transfer"))}},dismissButton={TextButton(onClick=close){Text(vm.t("لاحقًا","Later"))}})
+ }},confirmButton={TextButton(onClick={if(pair!=null)vm.confirmBankPair(pair,learn)else a?.let{vm.confirmExternalTransfer(e,it,category,opening&&canOpen)};close()},enabled=(pair!=null||external&&a!=null)&&!vm.hidden&&!vm.busy){Text(vm.t("تأكيد التحويل","Confirm transfer"))}},dismissButton={TextButton(onClick=close){Text(vm.t("لاحقًا","Later"))}})
 }
 @Composable private fun RefundReview(vm:MaliViewModel,e:BankEvent,close:()->Unit){
  val p=e.body?.let(BankParser::parse) as? BankResult.Candidate?:return

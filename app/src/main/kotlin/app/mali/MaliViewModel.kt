@@ -166,6 +166,12 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   val ok=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirmPair(pair,learn)}
   refresh();message=if(ok)t("تم تسجيل التحويل الداخلي مرة واحدة","Internal transfer recorded once")else t("التحويل يحتاج مراجعة إضافية","Transfer needs further review")
  }}
+ fun confirmExternalTransfer(e:BankEvent,account:Account,category:String,opening:Boolean){if(!locked)perform{
+  val p=e.body?.let(BankParser::parse) as? BankResult.Candidate?:error("Missing transfer")
+  require(p.transfer&&!p.refund)
+  val posted=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirm(e,account,p.amount,p.income,p.merchant.ifBlank{t("تحويل خارجي","External transfer")},category,false,opening,true)}
+  refresh();message=if(posted)t("تم تسجيل التحويل الخارجي","External transfer recorded")else t("تكرار أو تعارض — لم تسجل حركة","Duplicate or conflict — not posted")
+ }}
  fun confirmBankRefund(e:BankEvent,original:Entry){if(!locked)perform{
   val parsed=e.body?.let(BankParser::parse) as? BankResult.Candidate?:error("Missing refund")
   val ok=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirmRefund(e,original,parsed.amount)}
