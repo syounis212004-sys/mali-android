@@ -253,6 +253,10 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    sum+Money(c,if(e.kind=="REFUND")-minor else minor)
   }
  }
+ fun exportReport(uri:android.net.Uri,report:FinancialReport,format:String,redacted:Boolean){if(!locked&&!hidden)perform{
+  withContext(Dispatchers.IO){checkNotNull(getApplication<Application>().contentResolver.openOutputStream(uri,"wt")).use{out->when(format){"CSV"->Reports.csv(report,redacted,out);"PDF"->Reports.pdf(report,redacted,out);"XLSX"->Reports.xlsx(report,redacted,out);else->error("format")}}}
+  message=t("تم تصدير التقرير","Report exported")
+ }}
  fun plan(action:suspend (PlanningRepository)->Unit){if(!locked)perform{withContext(Dispatchers.IO){action(PlanningRepository(checkNotNull(db)))};refresh()}}
  fun advanced(action:suspend (LedgerExtras)->Unit){if(!locked)perform{withContext(Dispatchers.IO){action(LedgerExtras(checkNotNull(db)))};refresh()}}
  fun parseDemo(sender:String,allowed:String,body:String){
