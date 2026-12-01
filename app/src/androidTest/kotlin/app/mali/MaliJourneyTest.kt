@@ -22,5 +22,18 @@ class MaliJourneyTest{
   rule.onNodeWithTag("unlock").performClick()
   rule.waitUntil(30000){rule.onAllNodesWithTag("eye").fetchSemanticsNodes().isNotEmpty()}
   rule.onNodeWithTag("eye").assertExists()
+  // Suggested senders must not grant SMS permissions or create approved mappings on selection.
+  rule.onNodeWithText("المزيد").performClick()
+  rule.onNodeWithTag("bankSms").performClick()
+  rule.onNodeWithTag("senderPreset-BOP").performClick()
+  rule.onNodeWithTag("senderAddress").assertTextContains("BOP")
+  rule.onNodeWithTag("senderAuto").assertIsOff()
+  rule.onNodeWithText("إلغاء").performClick()
+  rule.onNodeWithTag("senderPreset-Jawwal Pay").performClick()
+  rule.onNodeWithTag("senderAddress").assertTextContains("Jawwal Pay")
+  rule.onNodeWithTag("senderAuto").assertIsOff()
+  rule.onNodeWithText("إلغاء").performClick()
+  assertEquals(PackageManager.PERMISSION_DENIED,ctx.checkSelfPermission("android.permission.READ_SMS"))
+  assertEquals(PackageManager.PERMISSION_DENIED,ctx.checkSelfPermission("android.permission.RECEIVE_SMS"))
  }
 }

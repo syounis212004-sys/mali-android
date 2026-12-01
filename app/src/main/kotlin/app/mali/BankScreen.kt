@@ -54,6 +54,17 @@ import java.math.BigDecimal
   }
   item{Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("المرسلون المعتمدون","Approved senders"),style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f));IconButton(onClick={senderEditor=null;adding=true}){Icon(Icons.Default.Add,vm.t("إضافة مرسل","Add sender"))}}}
   if(vm.snapshot.senders.isEmpty())item{Text(vm.t("أضف اسم المرسل كما يظهر في الرسالة تمامًا.","Add the sender exactly as shown in the message."),color=MaterialTheme.colorScheme.onSurfaceVariant)}
+  item{
+   Text(vm.t("مرسلون مقترحون في فلسطين","Suggested senders in Palestine"),style=MaterialTheme.typography.titleSmall)
+   Text(vm.t("تحقق من اسم المرسل في هاتفك واربط الحساب ثم احفظ. لا تُعتمد الاقتراحات تلقائيًا.","Verify the sender on your phone, link an account, then save. Suggestions are not enabled automatically."),style=MaterialTheme.typography.bodySmall)
+   Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+    listOf("BOP" to vm.t("بنك فلسطين","Bank of Palestine"),"Jawwal Pay" to vm.t("جوال باي","Jawwal Pay")).forEach{(address,label)->
+     val already=vm.snapshot.senders.any{BankParser.sender(it.address)==BankParser.sender(address)}
+     OutlinedButton(onClick={senderEditor=BankSender(BankParser.sender(address),address,null,null,false);adding=true},enabled=!already&&!vm.busy,modifier=Modifier.testTag("senderPreset-"+address)){Text(label+" · "+address)}
+    }
+    OutlinedButton(onClick={senderEditor=null;adding=true},enabled=!vm.busy,modifier=Modifier.testTag("senderPreset-PalPay")){Text(vm.t("بال باي · إدخال يدوي","PalPay · enter manually"))}
+   }
+  }
   items(vm.snapshot.senders,key={it.id}){s->
    Surface(shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surface){Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically){
     Icon(Icons.Default.AccountBalance,null);Spacer(Modifier.width(12.dp))
@@ -123,11 +134,11 @@ import java.math.BigDecimal
  val existing=s!=null&&vm.snapshot.senders.any{it.id==s.id}
  var address by remember{mutableStateOf(s?.address.orEmpty())};var account by remember{mutableStateOf(s?.accountId.orEmpty())};var suffix by remember{mutableStateOf(s?.suffix.orEmpty())};var auto by remember{mutableStateOf(s?.auto?:false)}
  AlertDialog(onDismissRequest=close,title={Text(vm.t("ربط مرسل بنكي","Link bank sender"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-  OutlinedTextField(address,{address=it.take(100)},label={Text(vm.t("الاسم أو الرقم كما يظهر","Exact sender name or number"))},enabled=!existing,singleLine=true)
+  OutlinedTextField(address,{address=it.take(100)},label={Text(vm.t("الاسم أو الرقم كما يظهر","Exact sender name or number"))},enabled=!existing,singleLine=true,modifier=Modifier.testTag("senderAddress"))
   Text(vm.t("الحساب المرتبط (اختياري)","Linked account (optional)"))
   Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){FilterChip(account.isBlank(),{account=""},{Text(vm.t("لاحقًا","Later"))});vm.snapshot.accounts.forEach{a->FilterChip(account==a.id,{account=a.id},{Text(a.name+" "+a.currency)})}}
   OutlinedTextField(suffix,{suffix=it.filter(Char::isDigit).take(4)},label={Text(vm.t("آخر 4 أرقام (اختياري)","Last 4 digits (optional)"))},enabled=!existing,singleLine=true)
-  Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("تسجيل القوالب المعتمدة فقط","Auto-post explicitly approved templates only"),modifier=Modifier.weight(1f));Switch(auto,{auto=it})}
+  Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("تسجيل القوالب المعتمدة فقط","Auto-post explicitly approved templates only"),modifier=Modifier.weight(1f));Switch(auto,{auto=it},modifier=Modifier.testTag("senderAuto"))}
  }},confirmButton={TextButton(onClick={vm.saveSender(address,account.ifBlank{null},suffix,auto);close()},enabled=address.isNotBlank()&&(suffix.isBlank()||suffix.length==4)&&!vm.busy){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
 }
 @Composable private fun ReviewDialog(vm:MaliViewModel,e:BankEvent,createAccount:()->Unit,close:()->Unit){
