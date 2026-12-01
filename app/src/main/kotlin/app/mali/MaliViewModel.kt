@@ -15,6 +15,12 @@ import kotlinx.coroutines.*
 class MaliViewModel(app:Application):AndroidViewModel(app){
  private val prefs=app.getSharedPreferences("display",0)
  private val vault=Vault(app)
+ private val inbox=BankInbox(app)
+ private var inboxKey:java.security.PrivateKey?=null
+ var smsEnabled by mutableStateOf(prefs.getBoolean("smsEnabled",false));private set
+ var availableSenders by mutableStateOf<List<String>>(emptyList());private set
+ var importPreview by mutableStateOf<SmsImport.Batch?>(null);private set
+ var retentionDays by mutableStateOf(prefs.getInt("retentionDays",90));private set
  private var db:MaliDatabase?=null
  private var repo:JournalRepository?=null
  private var lockAfterWork=false
@@ -60,18 +66,72 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
     var database:MaliDatabase?=null
     try{
      val d=MaliDatabase.open(getApplication(),raw);database=d
-     val r=JournalRepository(d);Triple(d,r,r.snapshot())
+     val r=JournalRepository(d);inboxKey=inbox.open(raw);Triple(d,r,r.snapshot())
     }catch(e:Exception){database?.close();throw e}finally{raw.fill(0)}
    }
    db=opened.first;repo=opened.second;snapshot=opened.third;configured=true;locked=false
+   syncInboxConfig();drainInboxInternal()
   }
  }
  fun lock(){
   if(busy){lockAfterWork=true;return}
   locked=true;snapshot=Snapshot();labHistory=emptyList();labResult=null;labKeys.clear();labBody="";labSender="";restorePreview=null;message=""
-  db?.close();db=null;repo=null;configured=vault.configured()
+  inboxKey=null;availableSenders=emptyList();importPreview=null;db?.close();db=null;repo=null;configured=vault.configured()
  }
  private suspend fun refresh(){snapshot=withContext(Dispatchers.IO){checkNotNull(repo).snapshot()}}
+ private suspend fun syncInboxConfig()=withContext(Dispatchers.IO){inbox.configure(smsEnabled,snapshot.senders.map{it.id}.toSet())}
+ fun setSmsEnabled(enabled:Boolean){
+  if(locked)return
+  perform{smsEnabled=enabled;prefs.edit().putBoolean("smsEnabled",enabled).apply();syncInboxConfig();if(enabled)drainInboxInternal()}
+ }
+ fun loadSenders(){if(!locked)perform{availableSenders=withContext(Dispatchers.IO){SmsImport.senders(getApplication())}}}
+ fun saveSender(address:String,accountId:String?,suffix:String,auto:Boolean){
+  if(locked)return
+  perform{
+   val normalized=BankParser.sender(address);require(normalized.length in 1..100&&(suffix.isBlank()||suffix.matches(Regex("[0-9]{4}"))))
+   withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).sender(BankSender(normalized,address.trim(),accountId,suffix.ifBlank{null},auto))}
+   refresh();syncInboxConfig()
+  }
+ }
+ fun removeSender(s:BankSender){if(!locked)perform{withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).removeSender(s.id)};refresh();syncInboxConfig()}}
+ fun previewImport(date:String){
+  if(locked||!smsEnabled)return
+  perform{val from=LocalDate.parse(date).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();importPreview=withContext(Dispatchers.IO){SmsImport.messages(getApplication(),snapshot.senders.map{it.address}.toSet(),from)}}
+ }
+ fun cancelImport(){importPreview=null}
+ fun applyImport(){val batch=importPreview?:return;if(!locked)perform{
+  withContext(Dispatchers.IO){val e=BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db)));batch.messages.forEach{e.accept(it)}}
+  importPreview=null;refresh();message=t("اكتمل استيراد الرسائل المحددة","Selected messages imported")
+ }}
+ private suspend fun drainInboxInternal(){
+  if(!smsEnabled)return
+  val key=inboxKey?:return
+  var failures=0
+  withContext(Dispatchers.IO){
+   val bank=BankRepository(checkNotNull(db));val engine=BankEngine(checkNotNull(repo),bank)
+   for(file in inbox.pending()){
+    try{engine.accept(inbox.read(file,key));inbox.acknowledge(file)}catch(e:CancellationException){throw e}catch(_:Exception){failures++}
+   }
+   bank.expire(System.currentTimeMillis()-retentionDays.toLong()*86400000L)
+  }
+  refresh();if(failures>0)message=t("بعض الرسائل ما زالت محفوظة لإعادة المحاولة","Some encrypted messages remain for retry")
+ }
+ fun syncSms(){if(!locked&&!busy)perform{drainInboxInternal()}}
+ fun confirmBank(e:BankEvent,account:Account,amount:String,income:Boolean,title:String,category:String,learn:Boolean){
+  if(locked)return
+  perform{
+   val value=Money.parse(amount,Currency.valueOf(account.currency))
+   val posted=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirm(e,account,value,income,title,category,learn)}
+   refresh();message=if(posted)t("تم تسجيل الحركة","Transaction posted")else t("مرجع مكرر — لم تسجل حركة","Duplicate reference — no transaction posted")
+  }
+ }
+ fun ignoreBank(e:BankEvent,learn:Boolean){if(!locked)perform{
+  withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).ignore(e.id,if(learn&&e.body!=null)IgnoreRule(BankParser.template(e.sender,e.body),t("نمط بنكي","Bank pattern"))else null)}
+  refresh()
+ }}
+ fun redactBank(e:BankEvent){if(!locked)perform{withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).redact(e.id)};refresh()}}
+ fun removeTemplate(r:BankTemplate){if(!locked)perform{withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).removeTemplate(r.id)};refresh()}}
+ fun setRetention(days:Int){if(!locked)perform{require(days in 1..3650);retentionDays=days;prefs.edit().putInt("retentionDays",days).apply();withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).expire(System.currentTimeMillis()-days.toLong()*86400000L)};refresh()}}
  fun addAccount(name:String,currency:Currency,type:String,opening:String){
   if(locked)return
   perform{
