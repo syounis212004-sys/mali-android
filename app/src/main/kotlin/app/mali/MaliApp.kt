@@ -1,0 +1,279 @@
+package app.mali
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.graphics.vector.ImageVector
+import app.mali.data.*
+import app.mali.money.*
+import app.mali.ledger.Kind
+import app.mali.sms.ParseResult
+import java.time.*
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB}
+@Composable fun MaliApp(vm:MaliViewModel,documentActive:(Boolean)->Unit){
+ MaliTheme(vm.theme,vm.palette){
+  CompositionLocalProvider(LocalLayoutDirection provides if(vm.arabic)LayoutDirection.Rtl else LayoutDirection.Ltr){
+   Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
+    if(vm.locked)LockScreen(vm) else MainScreen(vm,documentActive)
+   }
+  }
+ }
+}
+@Composable private fun LockScreen(vm:MaliViewModel){
+ var pin by remember{mutableStateOf("")};var confirm by remember{mutableStateOf("")}
+ Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+  Icon(Icons.Default.AccountBalanceWallet,null,Modifier.size(60.dp),tint=MaterialTheme.colorScheme.primary)
+  Text(vm.t("مالي","MALI"),style=MaterialTheme.typography.displaySmall,fontWeight=FontWeight.Bold)
+  Text(vm.t("أموالك، على هاتفك فقط","Your money, on your device."),color=MaterialTheme.colorScheme.onSurfaceVariant)
+  Spacer(Modifier.height(28.dp))
+  Text(vm.t(if(vm.configured)"افتح خزنتك" else "أنشئ رمز الخزنة",if(vm.configured)"Unlock your vault" else "Create a vault PIN"),style=MaterialTheme.typography.titleLarge)
+  OutlinedTextField(pin,{pin=it.filter(Char::isDigit).take(12)},modifier=Modifier.fillMaxWidth().testTag("pin"),label={Text(vm.t("رمز من 6 إلى 12 رقمًا","6–12 digit PIN"))},visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),singleLine=true)
+  if(!vm.configured)OutlinedTextField(confirm,{confirm=it.filter(Char::isDigit).take(12)},modifier=Modifier.fillMaxWidth().testTag("confirmPin"),label={Text(vm.t("تأكيد الرمز","Confirm PIN"))},visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),singleLine=true)
+  Spacer(Modifier.height(12.dp))
+  Button(onClick={vm.unlock(pin,confirm);pin="";confirm=""},enabled=pin.length>=6&&!vm.busy,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("unlock")){Text(vm.t(if(vm.configured)"فتح" else "إنشاء خزنة",if(vm.configured)"Unlock" else "Create vault"))}
+  if(vm.busy)CircularProgressIndicator(Modifier.padding(12.dp))
+  if(vm.message.isNotEmpty())Text(vm.message,color=MaterialTheme.colorScheme.error)
+  Text(vm.t("نسخة تجريبية 1.0.0 • لا صلاحية إنترنت","1.0.0 preview • no Internet permission"),style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(top=18.dp))
+ }
+}
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun MainScreen(vm:MaliViewModel,documentActive:(Boolean)->Unit){
+ var page by rememberSaveable{mutableStateOf(Page.HOME)}
+ var dialog by remember{mutableStateOf("")}
+ val items=listOf(Page.HOME to Icons.Default.Home,Page.ACCOUNTS to Icons.Default.AccountBalanceWallet,Page.MOVES to Icons.Default.ReceiptLong,Page.BUDGET to Icons.Default.PieChart,Page.MORE to Icons.Default.MoreHoriz)
+ fun label(p:Page)=when(p){Page.HOME->vm.t("الرئيسية","Home");Page.ACCOUNTS->vm.t("الحسابات","Accounts");Page.MOVES->vm.t("الحركات","Activity");Page.BUDGET->vm.t("الميزانية","Budget");Page.MORE->vm.t("المزيد","More");Page.LAB->vm.t("مختبر الرسائل","SMS lab")}
+ val snack=remember{SnackbarHostState()}
+ LaunchedEffect(vm.message){if(vm.message.isNotBlank()){snack.showSnackbar(vm.message);vm.clearMessage()}}
+ Scaffold(containerColor=MaterialTheme.colorScheme.background,snackbarHost={SnackbarHost(snack)},
+  topBar={TopAppBar(title={Column{Text(if(page==Page.HOME)vm.t("مالي","MALI")else label(page),fontWeight=FontWeight.Bold);if(page==Page.HOME)Text(vm.t("دفترك المالي الخاص","Your private ledger"),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}},actions={
+   if(page==Page.LAB)IconButton(onClick={page=Page.MORE}){Icon(Icons.Default.Close,vm.t("رجوع","Back"))}
+   IconButton(onClick={vm.toggleHidden()},modifier=Modifier.testTag("eye")){Icon(if(vm.hidden)Icons.Default.VisibilityOff else Icons.Default.Visibility,vm.t(if(vm.hidden)"إظهار المبالغ" else "إخفاء المبالغ",if(vm.hidden)"Show amounts" else "Hide amounts"))}
+   IconButton(onClick={vm.lock()}){Icon(Icons.Default.Lock,vm.t("قفل","Lock"))}
+  })},
+  bottomBar={NavigationBar{items.forEach{(p,icon)->NavigationBarItem(selected=page==p||(page==Page.LAB&&p==Page.MORE),onClick={page=p},icon={Icon(icon,null)},label={Text(label(p),maxLines=1)})}}},
+  floatingActionButton={if(page in listOf(Page.HOME,Page.MOVES,Page.ACCOUNTS,Page.BUDGET))ExtendedFloatingActionButton(onClick={dialog=when(page){Page.ACCOUNTS->"account";Page.BUDGET->"budget";else->if(vm.snapshot.accounts.isEmpty())"account" else "entry"}},icon={Icon(Icons.Default.Add,null)},text={Text(when(page){Page.ACCOUNTS->vm.t("حساب","Account");Page.BUDGET->vm.t("ميزانية","Budget");else->vm.t("إضافة","Add")})})}
+ ){padding->
+  Box(Modifier.fillMaxSize().padding(padding)){
+   Crossfade(targetState=page,label="navigation") { target->
+    when(target){
+     Page.HOME->Home(vm,{page=Page.ACCOUNTS},{page=Page.MOVES},{dialog="account"},{dialog="entry"})
+     Page.ACCOUNTS->AccountList(vm)
+     Page.MOVES->ActivityList(vm)
+     Page.BUDGET->BudgetList(vm)
+     Page.MORE->Settings(vm,{page=Page.LAB},documentActive)
+     Page.LAB->SmsLab(vm)
+    }
+   }
+   if(vm.busy)LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
+  }
+ }
+ if(dialog=="account")AccountDialog(vm){dialog=""}
+ if(dialog=="entry")EntryDialog(vm){dialog=""}
+ if(dialog=="budget")BudgetDialog(vm){dialog=""}
+ vm.restorePreview?.let{p->AlertDialog(onDismissRequest={vm.dismissRestore()},title={Text(vm.t("استبدال جميع البيانات؟","Replace all data?"))},text={Text(vm.t("تم التحقق من النسخة. الحسابات: ","Backup verified. Accounts: ")+p.accounts.size+vm.t("، الحركات: ",", transactions: ")+p.entries.size+vm.t(". ستستبدل البيانات الحالية بالكامل.",". Current data will be replaced."))},confirmButton={TextButton(onClick={vm.restore()}){Text(vm.t("استبدال","Replace"))}},dismissButton={TextButton(onClick={vm.dismissRestore()}){Text(vm.t("إلغاء","Cancel"))}})}
+}
+@Composable private fun SectionTitle(title:String,action:String?=null,onClick:()->Unit={}){
+ Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(title,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f));if(action!=null)TextButton(onClick=onClick){Text(action)}}
+}
+@Composable private fun Home(vm:MaliViewModel,accounts:()->Unit,moves:()->Unit,add:()->Unit,entry:()->Unit){
+ val s=vm.snapshot
+ LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=18.dp,end=18.dp,top=12.dp,bottom=96.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
+  item{
+   Surface(color=MaterialTheme.colorScheme.primary,contentColor=MaterialTheme.colorScheme.onPrimary,shape=RoundedCornerShape(28.dp)){
+    Column(Modifier.fillMaxWidth().padding(22.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+     Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("أرصدتي","My balances"),style=MaterialTheme.typography.labelLarge,modifier=Modifier.weight(1f));Icon(Icons.Default.AccountBalanceWallet,null)}
+     val currencies=s.accounts.map{Currency.valueOf(it.currency)}.distinct().ifEmpty{listOf(Currency.ILS)}
+     currencies.forEachIndexed{index,c->
+      val value=s.accounts.filter{it.currency==c.name}.fold(Money(c,0)){a,b->a+s.balance(b)}
+      Text(vm.amount(value),style=if(index==0)MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,modifier=Modifier.testTag("total-"+c.name))
+     }
+     HorizontalDivider(color=MaterialTheme.colorScheme.onPrimary.copy(alpha=.25f))
+     Text(vm.t("هذا الشهر","This month"),style=MaterialTheme.typography.labelMedium)
+     currencies.forEach{c->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+      Column{Text(vm.t("الدخل","Income"),style=MaterialTheme.typography.labelSmall);Text(vm.amount(vm.monthlyTotal(Kind.INCOME,c)),fontWeight=FontWeight.SemiBold)}
+      Column{Text(vm.t("المصروف","Expenses"),style=MaterialTheme.typography.labelSmall);Text(vm.amount(vm.monthlyTotal(Kind.EXPENSE,c)),fontWeight=FontWeight.SemiBold)}
+     }}
+    }
+   }
+  }
+  item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){OutlinedButton(onClick=add,modifier=Modifier.weight(1f)){Icon(Icons.Default.Add,null);Text(vm.t("حساب جديد","New account"))};Button(onClick=if(s.accounts.isEmpty())add else entry,modifier=Modifier.weight(1f)){Icon(Icons.Default.Add,null);Text(vm.t("حركة","Transaction"))}}}
+  item{SectionTitle(vm.t("الحسابات","Accounts"),vm.t("عرض الكل","View all"),accounts)}
+  if(s.accounts.isEmpty())item{Empty(vm.t("أضف حسابك الأول","Add your first account"),vm.t("ابدأ برصيدك الحالي دون أي اتصال بنكي.","Start with your current balance. No bank connection."))}
+  items(s.accounts.take(4),key={it.id}){AccountRow(vm,it)}
+  item{SectionTitle(vm.t("آخر الحركات","Recent activity"),vm.t("عرض الكل","View all"),moves)}
+  if(s.entries.isEmpty())item{Empty(vm.t("لا توجد حركات","No transactions yet"),vm.t("سجل دخلك ومصروفاتك محليًا.","Record income and expenses locally."))}
+  items(s.entries.take(5),key={it.id}){EntryRow(vm,it)}
+  item{Surface(shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceVariant){Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Shield,null);Spacer(Modifier.width(12.dp));Text(vm.t("خزنة محلية مشفرة • لا إنترنت","Encrypted local vault • no Internet"),style=MaterialTheme.typography.bodyMedium)}}}
+ }
+}
+@Composable private fun Empty(title:String,description:String){
+ Column(Modifier.fillMaxWidth().padding(vertical=20.dp,horizontal=12.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(5.dp)){Icon(Icons.Default.AccountBalanceWallet,null,Modifier.size(32.dp),tint=MaterialTheme.colorScheme.primary);Text(title,fontWeight=FontWeight.SemiBold);Text(description,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+}
+@Composable private fun AccountRow(vm:MaliViewModel,a:Account){
+ Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+  Surface(shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.primaryContainer){Icon(when(a.type){"BANK"->Icons.Default.AccountBalance;"DEBT"->Icons.Default.CreditCard;else->Icons.Default.AccountBalanceWallet},null,Modifier.padding(13.dp).size(24.dp))}
+  Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text(a.name,fontWeight=FontWeight.SemiBold);Text(a.currency+" • "+typeLabel(vm,a.type),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+  Text(vm.amount(vm.snapshot.balance(a)),fontWeight=FontWeight.SemiBold,modifier=Modifier.testTag("balance-"+a.id))
+ }
+}
+private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("بنك","Bank");"WALLET"->vm.t("محفظة","Wallet");"DEBT"->vm.t("التزام","Debt");else->vm.t("نقد","Cash")}
+@Composable private fun AccountList(vm:MaliViewModel){
+ LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,12.dp,18.dp,96.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+  if(vm.snapshot.accounts.isEmpty())item{Empty(vm.t("لا حسابات بعد","No accounts"),vm.t("اضغط إضافة حساب.","Tap to add an account."))}
+  items(vm.snapshot.accounts,key={it.id}){a->Surface(color=MaterialTheme.colorScheme.surface,shape=RoundedCornerShape(20.dp)){Box(Modifier.padding(14.dp)){AccountRow(vm,a)}}}
+ }
+}
+@Composable private fun EntryRow(vm:MaliViewModel,e:Entry){
+ val income=e.kind==Kind.INCOME.name
+ val out=e.kind==Kind.EXPENSE.name
+ val kind=when(e.kind){"INCOME"->vm.t("دخل","Income");"EXPENSE"->vm.t("مصروف","Expense");"TRANSFER"->vm.t("تحويل","Transfer");else->vm.t("افتتاحي","Opening")}
+ val d=Instant.ofEpochMilli(e.date).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+ Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+  Surface(shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surfaceVariant){Icon(if(income)Icons.Default.SouthWest else if(out)Icons.Default.NorthEast else Icons.Default.SwapHoriz,null,Modifier.padding(12.dp).size(22.dp))}
+  Spacer(Modifier.width(12.dp))
+  Column(Modifier.weight(1f)){Text(e.title,fontWeight=FontWeight.Medium);Text(kind+" • "+(vm.snapshot.accounts.firstOrNull{it.id==e.accountId}?.name?:"")+" • "+d,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant);if(e.category.isNotBlank())Text(e.category,style=MaterialTheme.typography.labelSmall)}
+  Text(if(vm.hidden)"••••" else (if(out)"−" else if(income)"+ " else "")+Money(Currency.valueOf(e.currency),e.minor).format(),fontWeight=FontWeight.SemiBold,color=if(income)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+ }
+}
+@Composable private fun ActivityList(vm:MaliViewModel){
+ var search by rememberSaveable{mutableStateOf("")}
+ var filter by rememberSaveable{mutableStateOf("ALL")}
+ val entries=vm.snapshot.entries.filter{(filter=="ALL"||it.kind==filter)&&(search.isBlank()||it.title.contains(search,true)||it.category.contains(search,true))}
+ LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,12.dp,18.dp,96.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+  item{OutlinedTextField(search,{search=it},modifier=Modifier.fillMaxWidth(),label={Text(vm.t("بحث","Search"))},singleLine=true,leadingIcon={Icon(Icons.Default.Search,null)})}
+  item{Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("ALL" to vm.t("الكل","All"),"INCOME" to vm.t("دخل","Income"),"EXPENSE" to vm.t("مصروف","Expense"),"TRANSFER" to vm.t("تحويل","Transfer")).forEach{(v,l)->FilterChip(selected=filter==v,onClick={filter=v},label={Text(l)})}}}
+  if(entries.isEmpty())item{Empty(vm.t("لا حركات","No transactions"),vm.t("أضف حركة مالية من الزر أدناه.","Add a transaction using the button."))}
+  items(entries,key={it.id}){e->EntryRow(vm,e);HorizontalDivider()}
+ }
+}
+@Composable private fun BudgetList(vm:MaliViewModel){
+ LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,12.dp,18.dp,96.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+  item{Text(vm.t("ميزانية الشهر الجاري","Current month"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)}
+  if(vm.snapshot.budgets.isEmpty())item{Empty(vm.t("لا ميزانيات","No budgets"),vm.t("ضع حدًا إجماليًا أو لكل تصنيف.","Set an overall or category spending limit."))}
+  items(vm.snapshot.budgets,key={it.id}){b->
+   val used=vm.budgetSpent(b);val limit=Money(Currency.valueOf(b.currency),b.minor);val ratio=(used.minor.toDouble()/b.minor.toDouble()).coerceIn(0.0,1.0).toFloat()
+   Surface(shape=RoundedCornerShape(20.dp),color=MaterialTheme.colorScheme.surface){Column(Modifier.fillMaxWidth().padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+    Text(if(b.category=="*")vm.t("الميزانية الإجمالية","Overall budget")else b.category,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium)
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(vm.amount(used));Text(vm.amount(limit),color=MaterialTheme.colorScheme.onSurfaceVariant)}
+    if(!vm.hidden)LinearProgressIndicator(progress={ratio},modifier=Modifier.fillMaxWidth(),color=if(used.minor>b.minor)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+    Text(if(vm.hidden)"••••" else if(used.minor>b.minor)vm.t("تم تجاوز الحد","Limit exceeded")else vm.t("المتبقي: ","Remaining: ")+Money(limit.currency,b.minor-used.minor).format(),style=MaterialTheme.typography.bodySmall)
+   }}
+  }
+  item{
+   Surface(shape=RoundedCornerShape(20.dp),color=MaterialTheme.colorScheme.primaryContainer){Column(Modifier.fillMaxWidth().padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    Text(vm.t("ملخص الشهر","Monthly summary"),fontWeight=FontWeight.Bold)
+    Currency.entries.filter{c->vm.snapshot.accounts.any{it.currency==c.name}}.forEach{c->
+     val income=vm.monthlyTotal(Kind.INCOME,c);val expense=vm.monthlyTotal(Kind.EXPENSE,c)
+     Text(if(vm.hidden)"••••" else vm.t("دخل ","Income ")+income.format()+vm.t("، إنفاق ",", spending ")+expense.format()+vm.t("، الصافي ",", net ")+(income+(-expense)).format())
+    }
+    if(vm.snapshot.accounts.isEmpty())Text(vm.t("أضف حسابًا للبدء.","Add an account to begin."))
+   }}
+  }
+ }
+}
+@Composable private fun Choice(options:List<Pair<String,String>>,selected:String,onSelect:(String)->Unit){
+ Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){options.forEach{(v,l)->FilterChip(selected=selected==v,onClick={onSelect(v)},label={Text(l)})}}
+}
+@Composable private fun AccountDialog(vm:MaliViewModel,close:()->Unit){
+ var name by remember{mutableStateOf("")};var opening by remember{mutableStateOf("")};var currency by remember{mutableStateOf("ILS")};var type by remember{mutableStateOf("BANK")}
+ AlertDialog(onDismissRequest=close,title={Text(vm.t("حساب جديد","New account"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+  OutlinedTextField(name,{name=it.take(100)},label={Text(vm.t("اسم الحساب","Account name"))},singleLine=true,modifier=Modifier.testTag("accountName"))
+  Text(vm.t("العملة","Currency"));Choice(Currency.entries.map{it.name to it.name},currency){currency=it}
+  Text(vm.t("النوع","Type"));Choice(listOf("BANK","WALLET","CASH","DEBT").map{it to typeLabel(vm,it)},type){type=it}
+  OutlinedTextField(opening,{opening=it.take(40)},label={Text(vm.t("الرصيد الافتتاحي (سالب للدين)","Opening balance (negative for debt)"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,modifier=Modifier.testTag("opening"))
+ }},confirmButton={TextButton(onClick={vm.addAccount(name,Currency.valueOf(currency),type,opening);close()},enabled=name.isNotBlank()&&!vm.busy,modifier=Modifier.testTag("saveAccount")){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
+}
+@Composable private fun EntryDialog(vm:MaliViewModel,close:()->Unit){
+ val accounts=vm.snapshot.accounts;if(accounts.isEmpty()){LaunchedEffect(Unit){close()};return}
+ var accountId by remember{mutableStateOf(accounts.first().id)};val a=accounts.first{it.id==accountId}
+ var kind by remember{mutableStateOf("EXPENSE")};var otherId by remember{mutableStateOf("")}
+ var value by remember{mutableStateOf("")};var title by remember{mutableStateOf("")};var category by remember{mutableStateOf("")}
+ AlertDialog(onDismissRequest=close,title={Text(vm.t("حركة مالية","Transaction"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+  Choice(listOf("EXPENSE" to vm.t("مصروف","Expense"),"INCOME" to vm.t("دخل","Income"),"TRANSFER" to vm.t("تحويل","Transfer")),kind){kind=it;otherId=""}
+  Text(vm.t("الحساب","Account"));Choice(accounts.map{it.id to it.name},accountId){accountId=it;otherId=""}
+  if(kind=="TRANSFER"){Text(vm.t("إلى حساب بنفس العملة","To account in same currency"));Choice(accounts.filter{it.id!=a.id&&it.currency==a.currency}.map{it.id to it.name},otherId){otherId=it}}
+  OutlinedTextField(value,{value=it.take(40)},label={Text(vm.t("المبلغ","Amount")+" "+a.currency)},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,modifier=Modifier.testTag("entryAmount"))
+  OutlinedTextField(title,{title=it.take(150)},label={Text(vm.t("الوصف","Description"))},singleLine=true,modifier=Modifier.testTag("entryTitle"))
+  if(kind!="TRANSFER")OutlinedTextField(category,{category=it.take(100)},label={Text(vm.t("التصنيف","Category"))},singleLine=true)
+ }},confirmButton={TextButton(onClick={vm.addEntry(a,accounts.firstOrNull{it.id==otherId},Kind.valueOf(kind),value,title,if(kind=="TRANSFER")"" else category);close()},enabled=value.isNotBlank()&&title.isNotBlank()&&(kind!="TRANSFER"||otherId.isNotBlank())&&!vm.busy,modifier=Modifier.testTag("saveEntry")){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
+}
+@Composable private fun BudgetDialog(vm:MaliViewModel,close:()->Unit){
+ var category by remember{mutableStateOf("")};var value by remember{mutableStateOf("")};var currency by remember{mutableStateOf("ILS")}
+ AlertDialog(onDismissRequest=close,title={Text(vm.t("ميزانية جديدة","New budget"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+  Text(vm.t("اترك التصنيف فارغًا للميزانية الإجمالية.","Leave category empty for an overall budget."));OutlinedTextField(category,{category=it.take(100)},label={Text(vm.t("التصنيف","Category"))},singleLine=true)
+  Choice(Currency.entries.map{it.name to it.name},currency){currency=it}
+  OutlinedTextField(value,{value=it.take(40)},label={Text(vm.t("الحد الشهري","Monthly limit"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true)
+ }},confirmButton={TextButton(onClick={vm.addBudget(category.ifBlank{"*"},Currency.valueOf(currency),value);close()},enabled=value.isNotBlank()&&!vm.busy){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
+}
+@Composable private fun Settings(vm:MaliViewModel,lab:()->Unit,documentActive:(Boolean)->Unit){
+ var pass by remember{mutableStateOf("")};var action by remember{mutableStateOf("")}
+ val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->documentActive(false);if(uri!=null)vm.export(uri,pass);pass="";action=""}
+ val import=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->documentActive(false);if(uri!=null)vm.import(uri,pass);pass="";action=""}
+ Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+  SectionTitle(vm.t("التجربة","Explore"))
+  FilledTonalButton(onClick=lab,modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Message,null);Spacer(Modifier.width(8.dp));Text(vm.t("مختبر الرسائل التجريبية","Synthetic SMS lab"))}
+  Text(vm.t("المظهر","Appearance"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
+  Choice(listOf("system" to vm.t("النظام","System"),"light" to vm.t("فاتح","Light"),"dark" to vm.t("داكن","Dark")),vm.theme){vm.changeTheme(it)}
+  Choice(listOf("emerald" to vm.t("زمردي","Emerald"),"navy" to vm.t("كحلي","Navy"),"plum" to vm.t("بنفسجي","Plum")),vm.palette){vm.changePalette(it)}
+  OutlinedButton(onClick={vm.setLanguage()},modifier=Modifier.fillMaxWidth()){Text(if(vm.arabic)"English" else "العربية")}
+  HorizontalDivider();SectionTitle(vm.t("نسخ احتياطي","Backup"))
+  Text(vm.t("ملف محلي مشفر بكلمة مرور. الاستعادة الحالية تستبدل البيانات بعد المعاينة.","Local password-encrypted file. Restore replaces data after preview."),style=MaterialTheme.typography.bodySmall)
+  Button(onClick={action="export"},modifier=Modifier.fillMaxWidth(),enabled=!vm.busy){Text(vm.t("تصدير نسخة مشفرة","Export encrypted backup"))}
+  OutlinedButton(onClick={action="import"},modifier=Modifier.fillMaxWidth(),enabled=!vm.busy){Text(vm.t("استعادة نسخة","Restore backup"))}
+  HorizontalDivider();Text(vm.t("الخصوصية","Privacy"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
+  Text(vm.t("لقطات الشاشة معطلة. قفل عند مغادرة التطبيق. لا يوجد إذن إنترنت أو SMS في هذه النسخة.","Screenshots disabled. Locks on exit. No Internet or SMS permission in this preview."))
+  OutlinedButton(onClick={vm.lock()},modifier=Modifier.fillMaxWidth()){Text(vm.t("قفل الخزنة الآن","Lock vault now"))}
+  Text("MALI 1.0.0 • Preview",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+ }
+ if(action.isNotBlank())AlertDialog(onDismissRequest={action="";pass=""},title={Text(vm.t("كلمة مرور النسخة","Backup password"))},text={OutlinedTextField(pass,{pass=it.take(128)},label={Text(vm.t("6 أحرف على الأقل","At least 6 characters"))},visualTransformation=PasswordVisualTransformation(),singleLine=true)},confirmButton={TextButton(onClick={val selected=action;action="";documentActive(true);if(selected=="export")export.launch("Mali-backup.mali")else import.launch(arrayOf("application/octet-stream","*/*"))},enabled=pass.length>=6){Text(vm.t("متابعة","Continue"))}},dismissButton={TextButton(onClick={action="";pass=""}){Text(vm.t("إلغاء","Cancel"))}})
+}
+@Composable private fun SmsLab(vm:MaliViewModel){
+ var sender by remember{mutableStateOf("DEMO")};var allowed by remember{mutableStateOf("DEMO")};var body by remember{mutableStateOf("تم خصم 45.50 شيكل لدى متجر تجريبي")}
+ Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  Surface(shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.primaryContainer){Text(vm.t("مختبر معزول: استخدم رسائل اصطناعية فقط. لا يقرأ رسائل هاتفك ولا يغير رصيدك الحقيقي.","Isolated lab: use synthetic messages only. No phone SMS access or changes to real balances."),modifier=Modifier.padding(16.dp))}
+  Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+   FilterChip(false,onClick={body="تم خصم 45.50 شيكل لدى متجر تجريبي";sender="DEMO"},label={Text("AR")})
+   FilterChip(false,onClick={body="Received USD 500.00 from DEMO SHOP";sender="DEMO"},label={Text("EN")})
+   FilterChip(false,onClick={body="חיוב JOD 1.234 ב DEMO SHOP";sender="DEMO"},label={Text("HE")})
+   FilterChip(false,onClick={body="Your OTP is 321456";sender="DEMO"},label={Text("OTP")})
+  }
+  OutlinedTextField(allowed,{allowed=it.take(100)},label={Text(vm.t("المرسلون المسموحون (بفاصلة)","Allowed senders (comma separated)"))},modifier=Modifier.fillMaxWidth(),singleLine=true)
+  OutlinedTextField(sender,{sender=it.take(50)},label={Text(vm.t("المرسل التجريبي","Demo sender"))},modifier=Modifier.fillMaxWidth(),singleLine=true)
+  OutlinedTextField(body,{body=it.take(2000)},label={Text(vm.t("الرسالة الاصطناعية","Synthetic message"))},modifier=Modifier.fillMaxWidth().testTag("smsBody"),minLines=3)
+  Button(onClick={vm.parseDemo(sender,allowed,body)},modifier=Modifier.fillMaxWidth().testTag("parseSms")){Text(vm.t("تحليل الرسالة","Analyze message"))}
+  when(val r=vm.labResult){
+   is ParseResult.Candidate->Surface(shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface){Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    Text(vm.t("حركة مقترحة للمراجعة","Candidate for review"),fontWeight=FontWeight.Bold);Text(vm.amount(r.money),style=MaterialTheme.typography.headlineMedium);Text(r.merchant);Text(if(r.income)vm.t("دخل","Income")else vm.t("مصروف","Expense"));Text(vm.t("الحساب: تجريبي معزول","Account: isolated demo"))
+    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={vm.confirmDemo()}){Text(vm.t("تأكيد","Confirm"))};OutlinedButton(onClick={vm.ignoreDemo()}){Text(vm.t("تجاهل وتعلّم","Ignore & learn"))}}
+   }}
+   is ParseResult.Review->{Text(vm.t("تحتاج مراجعة: ","Needs review: ")+r.reason,color=MaterialTheme.colorScheme.error);OutlinedButton(onClick={vm.ignoreDemo()}){Text(vm.t("تجاهل النمط","Ignore pattern"))}}
+   ParseResult.Ignored->Text(vm.t("تم تجاهل الرسالة دون تسجيل حركة","Ignored without a transaction"))
+   null->Unit
+  }
+  SectionTitle(vm.t("الحركات التجريبية","Demo activity"))
+  vm.labHistory.forEach{r->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(r.merchant,modifier=Modifier.weight(1f));Text(vm.amount(r.money))}}
+  SectionTitle(vm.t("قواعد التجاهل","Ignore rules"))
+  vm.snapshot.rules.forEach{r->Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(r.label,modifier=Modifier.weight(1f));TextButton(onClick={vm.removeRule(r)}){Text(vm.t("إلغاء","Remove"))}}}
+ }
+}
