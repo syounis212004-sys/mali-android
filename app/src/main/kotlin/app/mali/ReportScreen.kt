@@ -56,7 +56,7 @@ import java.math.BigInteger
    item{Text(vm.t("مؤشر الصحة المالية","Financial health"),style=MaterialTheme.typography.titleLarge)
     if(vm.hidden)Text("••••")else{
      Text(r.health?.let{"$it / 100"}?:vm.t("بيانات غير كافية","Insufficient data"),style=MaterialTheme.typography.headlineMedium)
-     r.factors.forEach{(key,n)->Text(vm.t(when(key){"Savings rate"->"نسبة الادخار";"Current budget"->"الالتزام بالميزانية";else->"الأقساط المستحقة"},key)+": $n/100")}
+     r.factors.forEach{(key,n)->Text(vm.t(when(key){"Savings rate"->"نسبة الادخار";"Current budget"->"الالتزام بالميزانية";"30-day liquidity"->"سيولة التزامات 30 يومًا";else->"الأقساط المستحقة"},key)+": $n/100")}
      Text(vm.t("متوسط متساوي للمؤشرات المتاحة فقط؛ ليس تقييمًا ائتمانيًا.","Equal average of available factors only; not a credit rating."),style=MaterialTheme.typography.bodySmall)
      Text(if(r.expense.minor>r.income.minor)vm.t("راجع أكبر التصنيفات وخفف الالتزامات غير الضرورية.","Review the largest categories and reduce optional commitments.")else vm.t("راقب الالتزامات القادمة وخصص جزءًا من الفائض للأهداف.","Monitor upcoming obligations and reserve part of the surplus for goals."))
     }

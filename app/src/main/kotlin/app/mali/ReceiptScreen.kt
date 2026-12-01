@@ -33,8 +33,9 @@ import kotlinx.coroutines.withContext
   }
  }
  view?.takeIf{!vm.hidden}?.let{r->
-  val bitmap by produceState<android.graphics.Bitmap?>(null,r.id){
-   value=withContext(Dispatchers.IO){runCatching{val raw=ReceiptCrypto.open(r);try{BitmapFactory.decodeByteArray(raw,0,raw.size)}finally{raw.fill(0)}}.getOrNull()}
+  var bitmap by remember(r.id){mutableStateOf<android.graphics.Bitmap?>(null)}
+  LaunchedEffect(r.id){
+   bitmap=withContext(Dispatchers.IO){runCatching{val raw=ReceiptCrypto.open(r);try{BitmapFactory.decodeByteArray(raw,0,raw.size)}finally{raw.fill(0)}}.getOrNull()}
   }
   AlertDialog(onDismissRequest={view=null},title={Text(vm.t("الفاتورة","Receipt"))},text={bitmap?.let{Image(it.asImageBitmap(),contentDescription=vm.t("صورة الفاتورة","Receipt image"),modifier=Modifier.fillMaxWidth().heightIn(max=400.dp))}?:Text(vm.t("تحميل الصورة أو تعذر فكها","Loading or unable to decode"))},confirmButton={TextButton(onClick={view=null}){Text(vm.t("إغلاق","Close"))}})
  }

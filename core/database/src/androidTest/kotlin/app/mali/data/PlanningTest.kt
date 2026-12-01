@@ -17,6 +17,7 @@ class PlanningTest{
    planner.schedule("Goal","GOAL",a,null,Money(Currency.ILS,5000),LocalDate.now(),"",1,false)
    val goal=repo.snapshot().plans.single();planner.allocate(goal.id,3000);var s=repo.snapshot()
    assertEquals(10000L,s.balance(a).minor);assertEquals(7000L,Planning.available(s,a).minor)
+   assertTrue(runCatching{planner.schedule("Excess","DEBT",a,d,Money(Currency.ILS,3001),LocalDate.now(),"",3,true)}.isFailure)
    planner.schedule("Debt","DEBT",a,d,Money(Currency.ILS,3000),LocalDate.now(),"",3,true)
    s=repo.snapshot();val due=s.plans.first{it.kind=="DEBT"};planner.pay(due.id,500)
    s=repo.snapshot();assertEquals(9500L,s.balance(a).minor);assertEquals(-2500L,s.balance(d).minor);assertEquals(500L,Planning.remaining(s,due));assertEquals(7000L,Planning.forecast(s,a,LocalDate.now().plusMonths(4)).minor)

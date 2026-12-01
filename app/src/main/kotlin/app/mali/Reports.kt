@@ -39,7 +39,10 @@ object Reports{
   val budgetScore=relevant.firstOrNull()?.let{b->runCatching{val st=Planning.budget(s,b,LocalDate.now());if(st.spent<=st.limit)100 else BigInteger.valueOf(st.limit).multiply(BigInteger.valueOf(100)).divide(BigInteger.valueOf(st.spent)).toInt()}.getOrNull()}
   val overdue=s.plans.filter{it.kind=="DEBT"&&s.accounts.any{a->a.id==it.accountId&&a.currency==f.currency.name}&&LocalDate.parse(it.due)<LocalDate.now()}
   val debtScore=if(overdue.isEmpty())null else overdue.count{Planning.remaining(s,it)==0L}*100/overdue.size
-  val factors=listOfNotNull(savings?.let{"Savings rate" to it},budgetScore?.let{"Current budget" to it},debtScore?.let{"Due installments" to it})
+  val liquid=s.accounts.filter{it.currency==f.currency.name&&it.type!="DEBT"}.fold(BigInteger.ZERO){sum,a->sum+BigInteger.valueOf(s.balance(a).minor.coerceAtLeast(0))}
+  val obligations=s.plans.filter{it.kind in listOf("EXPENSE","DEBT")&&s.accounts.any{a->a.id==it.accountId&&a.currency==f.currency.name}&&LocalDate.parse(it.due)<=LocalDate.now().plusDays(30)}.fold(BigInteger.ZERO){sum,p->sum+BigInteger.valueOf(Planning.remaining(s,p))}
+  val liquidity=if(obligations.signum()>0)liquid.multiply(BigInteger.valueOf(100)).divide(obligations).coerceIn(BigInteger.ZERO,BigInteger.valueOf(100)).toInt()else null
+  val factors=listOfNotNull(savings?.let{"Savings rate" to it},budgetScore?.let{"Current budget" to it},debtScore?.let{"Due installments" to it},liquidity?.let{"30-day liquidity" to it})
   val expenseRows=previous.filter{it.kind=="EXPENSE"&&it.amount.minor>0}.map{it.amount.minor}.sorted()
   val median=expenseRows.getOrNull(expenseRows.size/2)
   val unusual=if(expenseRows.size<5||median==null)emptyList()else lines.filter{it.kind=="EXPENSE"&&BigInteger.valueOf(it.amount.minor)>BigInteger.valueOf(median).multiply(BigInteger.valueOf(3))}.take(20)

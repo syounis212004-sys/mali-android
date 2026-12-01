@@ -71,7 +71,15 @@ class PlanningRepository(private val db:MaliDatabase){
   require(kind in setOf("GOAL","INCOME","EXPENSE","DEBT")&&(kind!="GOAL"||count==1))
   val amounts=if(divide)PlanningMath.installments(total.minor,count)else List(count){total.minor}
   val plans=PlanningMath.dates(first,count).mapIndexed{i,d->PlanItem(id(),title.trim(),kind,account.id,other?.id,amounts[i],d.toString(),category.trim())}
-  val s=ledger.snapshot();Planning.validate(s.copy(plans=s.plans+plans));plans.forEach{dao.putPlan(it)}
+  val s=ledger.snapshot()
+  if(kind=="DEBT"){
+   val liability=s.accounts.single{it.id==other?.id}
+   require(liability.type=="DEBT"&&liability.currency==account.currency)
+   val existing=s.plans.filter{it.kind=="DEBT"&&it.otherId==liability.id}.fold(BigInteger.ZERO){sum,item->sum+BigInteger.valueOf(Planning.remaining(s,item))}
+   val proposed=amounts.fold(existing){sum,n->sum+BigInteger.valueOf(n)}
+   require(proposed<=BigInteger.valueOf(s.balance(liability).minor).negate()){"Installments exceed outstanding principal"}
+  }
+  Planning.validate(s.copy(plans=s.plans+plans));plans.forEach{dao.putPlan(it)}
  }
  suspend fun allocate(id:String,minor:Long)=db.withTransaction{
   val s=ledger.snapshot();val p=s.plans.single{it.id==id};require(p.kind=="GOAL"&&minor in 0..p.minor)
@@ -82,7 +90,7 @@ class PlanningRepository(private val db:MaliDatabase){
  }
  suspend fun pay(planId:String,minor:Long)=db.withTransaction{
   val s=ledger.snapshot();val p=s.plans.single{it.id==planId};require(p.kind!="GOAL"&&minor in 1..Planning.remaining(s,p))
-  val a=s.accounts.single{it.id==p.accountId};val payment=id();val e=Entry(id(),a.id,p.otherId,if(p.kind=="DEBT")"TRANSFER" else p.kind,a.currency,minor,p.title,p.category,System.currentTimeMillis(),"plan:"+payment)
+  val a=s.accounts.single{it.id==p.accountId};if(p.kind=="DEBT"){val debt=s.accounts.single{it.id==p.otherId};require(BigInteger.valueOf(minor)<=BigInteger.valueOf(s.balance(debt).minor).negate())};val payment=id();val e=Entry(id(),a.id,p.otherId,if(p.kind=="DEBT")"TRANSFER" else p.kind,a.currency,minor,p.title,p.category,System.currentTimeMillis(),"plan:"+payment)
   check(ledger.post(e));dao.putPlanPayment(PlanPayment(payment,p.id,e.id))
  }
  suspend fun remove(id:String)=db.withTransaction{val s=ledger.snapshot();require(s.planPayments.none{it.planId==id});dao.removePlan(id)}
