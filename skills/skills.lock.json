@@ -1,0 +1,221 @@
+{
+  "schema": 1,
+  "graphifyPackage": "graphifyy[sql]==0.9.121",
+  "sources": [
+    {
+      "repo": "obra/superpowers",
+      "sha": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "paths": [
+        [
+          "skills/using-superpowers",
+          "using-superpowers"
+        ],
+        [
+          "skills/brainstorming",
+          "brainstorming"
+        ],
+        [
+          "skills/writing-plans",
+          "writing-plans"
+        ],
+        [
+          "skills/executing-plans",
+          "executing-plans"
+        ],
+        [
+          "skills/requesting-code-review",
+          "requesting-code-review"
+        ],
+        [
+          "skills/receiving-code-review",
+          "receiving-code-review"
+        ],
+        [
+          "skills/dispatching-parallel-agents",
+          "dispatching-parallel-agents"
+        ],
+        [
+          "skills/using-git-worktrees",
+          "using-git-worktrees"
+        ],
+        [
+          "skills/subagent-driven-development",
+          "subagent-driven-development"
+        ],
+        [
+          "skills/systematic-debugging",
+          "systematic-debugging"
+        ],
+        [
+          "skills/test-driven-development",
+          "test-driven-development"
+        ],
+        [
+          "skills/verification-before-completion",
+          "verification-before-completion"
+        ],
+        [
+          "skills/finishing-a-development-branch",
+          "finishing-a-development-branch"
+        ]
+      ],
+      "license": "LICENSE"
+    },
+    {
+      "repo": "DietrichGebert/ponytail",
+      "sha": "ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10",
+      "paths": [
+        [
+          "skills/ponytail",
+          "ponytail"
+        ],
+        [
+          "skills/ponytail-review",
+          "ponytail-review"
+        ],
+        [
+          "skills/ponytail-audit",
+          "ponytail-audit"
+        ]
+      ],
+      "license": "LICENSE"
+    },
+    {
+      "repo": "Graphify-Labs/graphify",
+      "sha": "6f2359fe67983a653207b2b4f8377d1d59fc90e1",
+      "paths": [
+        [
+          "graphify/skill.md",
+          "graphify/SKILL.md"
+        ],
+        [
+          "graphify/skills/claude/references",
+          "graphify/references"
+        ]
+      ],
+      "license": "LICENSE"
+    },
+    {
+      "repo": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "sha": "b9f48bb1bfda323a5fc64a9f0fdcb9870183be88",
+      "paths": [
+        [
+          ".claude/skills/ui-ux-pro-max",
+          "ui-ux-pro-max"
+        ]
+      ],
+      "license": "LICENSE"
+    },
+    {
+      "repo": "anthropics/skills",
+      "sha": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+      "paths": [
+        [
+          "skills/frontend-design",
+          "frontend-design"
+        ]
+      ],
+      "localOnly": true
+    },
+    {
+      "repo": "charliesbot/android-design",
+      "sha": "32bdf6a7b20cd6e950bf77851f7ace35c2f3260e",
+      "paths": [
+        [
+          "plugin/skills/android-design",
+          "android-design"
+        ]
+      ],
+      "localOnly": true
+    },
+    {
+      "repo": "android/skills",
+      "sha": "7f7b21730a605d112ca9f79b6e40105ce7b670ee",
+      "paths": [
+        [
+          "jetpack-compose/adaptive",
+          "adaptive"
+        ],
+        [
+          "jetpack-compose/jetpack-compose-performance",
+          "jetpack-compose-performance"
+        ],
+        [
+          "security/android-intent-security",
+          "android-intent-security"
+        ],
+        [
+          "security/android-permissions-security",
+          "android-permissions-security"
+        ],
+        [
+          "testing/testing-setup",
+          "testing-setup"
+        ],
+        [
+          "system/edge-to-edge",
+          "edge-to-edge"
+        ],
+        [
+          "system/glance-appwidget-updates-and-memory",
+          "glance-appwidget-updates-and-memory"
+        ],
+        [
+          "system/glance-canonical-layouts",
+          "glance-canonical-layouts"
+        ],
+        [
+          "performance/anr-audit-and-fix",
+          "anr-audit-and-fix"
+        ]
+      ],
+      "license": "LICENSE.txt"
+    },
+    {
+      "repo": "chrisbanes/skills",
+      "sha": "e2555f13103e94b066df9c1235288358538e4e7e",
+      "paths": [
+        [
+          "skills/using-chrisbanes-skills",
+          "using-chrisbanes-skills"
+        ],
+        [
+          "skills/compose-animations",
+          "compose-animations"
+        ],
+        [
+          "skills/compose-component-design",
+          "compose-component-design"
+        ],
+        [
+          "skills/compose-state-and-effects",
+          "compose-state-and-effects"
+        ],
+        [
+          "skills/compose-ui-testing-patterns",
+          "compose-ui-testing-patterns"
+        ],
+        [
+          "skills/kotlin-concurrency-and-flow",
+          "kotlin-concurrency-and-flow"
+        ],
+        [
+          "skills/gradle-run",
+          "gradle-run"
+        ]
+      ],
+      "license": "LICENSE"
+    },
+    {
+      "repo": "wenubey/claude-android-skills",
+      "sha": "0032d9c68da3c78a31b2b3771f2603a0161e09cb",
+      "paths": [
+        [
+          "skills/wnb-compose-animation",
+          "wnb-compose-animation"
+        ]
+      ],
+      "license": "LICENSE"
+    }
+  ]
+}
