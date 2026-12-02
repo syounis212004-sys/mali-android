@@ -20,7 +20,7 @@ object SmsImport{
   }
   return result.values.toList()
  }
- data class Batch(val messages:List<IncomingSms>,val truncated:Boolean,val matched:Int,val skipped:Int)
+ data class Batch(val messages:List<IncomingSms>,val truncated:Boolean,val matched:Int,val skipped:Int,val manual:Boolean=false)
  internal fun collect(c:Cursor,addresses:Set<String>,from:Long,endExclusive:Long,body:(Long)->String?):Batch{
   require(from<endExclusive)
   val approved=addresses.map(BankParser::sender).toSet()

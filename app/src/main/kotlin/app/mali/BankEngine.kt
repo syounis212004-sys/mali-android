@@ -43,7 +43,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
     })?.category.orEmpty()
   }
  }
- suspend fun accept(s:IncomingSms){
+ suspend fun accept(s:IncomingSms,allowAuto:Boolean=true){
   val snap=repo.snapshot()
   val sender=BankParser.sender(s.sender)
   if(snap.senders.none{BankParser.sender(it.address)==sender}||!BankParser.eligible(s.body))return
@@ -56,7 +56,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   val link=(parsed as? BankResult.Candidate)?.let{mapping(snap,sender,it)}
   val a=snap.accounts.singleOrNull{it.id==link?.accountId}
   val template=snap.templates.singleOrNull{it.id==templateKey&&it.sender==sender}
-  val possibleDuplicate=snap.sms.any{it.sender==sender&&it.body==s.body&&kotlin.math.abs(it.received-s.date)<=120000L}
+  val possibleDuplicate=snap.sms.any{it.sender==sender&&it.body==s.body&&(kotlin.math.abs(it.received-s.date)<=120000L||!allowAuto)}
   val reason=when{
    possibleDuplicate->"possible duplicate"
    parsed is BankResult.Review->parsed.reason
@@ -72,13 +72,13 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   }
   val event=BankEvent(key,sender,s.body,s.date,reason=reason)
   if(!bank.capture(event))return
-  if(parsed is BankResult.Candidate&&parsed.transfer&&!possibleDuplicate){
+  if(allowAuto&&parsed is BankResult.Candidate&&parsed.transfer&&!possibleDuplicate){
    val updated=repo.snapshot()
    val pair=pair(updated,event)
    if(pair!=null&&pair.debit.account.currency==pair.credit.account.currency&&listOf(pair.debit,pair.credit).all{m->m.sender.auto&&m.event.reason!="possible duplicate"&&m.event.body?.let{b->updated.templates.any{it.id==BankParser.template(m.event.sender,b)&&it.auto}}==true}){
     confirmPair(pair,false)
    }
-  }else if(parsed is BankResult.Candidate&&a!=null&&link?.auto==true&&template?.auto==true&&reason=="confirm template"&&parsed.balance==null&&!parsed.refund){
+  }else if(allowAuto&&parsed is BankResult.Candidate&&a!=null&&link?.auto==true&&template?.auto==true&&reason=="confirm template"&&parsed.balance==null&&!parsed.refund){
    confirm(event,a,parsed.amount,parsed.income,parsed.merchant.ifBlank{"Bank transaction"},template.category,false)
   }
  }

@@ -236,7 +236,19 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    importPreview=withContext(Dispatchers.IO){SmsImport.messages(getApplication(),snapshot.senders.map{it.address}.toSet(),from,until)}
   }}
  }
- fun cancelImport(){importPreview=null}
+ fun previewPastedSms(sender:String,body:String,date:String){
+  if(locked||busy)return
+  if(snapshot.senders.none{BankParser.sender(it.address)==BankParser.sender(sender)}){smsIssue=t("اختر مرسلًا معتمدًا.","Choose an approved sender.");return}
+  if(!BankParser.eligible(body)){smsIssue=t("النص ليس عملية مالية مؤهلة أو يحتوي على معلومات حساسة. لم يُحفظ.","Not an eligible financial SMS or contains sensitive information. Nothing saved.");return}
+  perform{smsWork{
+   val day=SmsImport.parseDate(date)
+   require(day<=LocalDate.now())
+   val timestamp=day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+   importResult=""
+   importPreview=SmsImport.Batch(listOf(IncomingSms(sender,timestamp,body.trim())),false,1,0,true)
+  }}
+ }
+ fun cancelImport(){if(!busy)importPreview=null}
  fun applyImport(){val batch=importPreview?:return;if(!locked&&!batch.truncated)perform{smsWork{
   var failures=0
   val previous=snapshot.sms.map{it.id}.toSet()
@@ -245,7 +257,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    val engine=BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db)))
    withContext(Dispatchers.IO){
     for((i,sms) in batch.messages.withIndex()){
-     try{engine.accept(sms)}catch(e:CancellationException){throw e}catch(_:Exception){failures++}
+     try{engine.accept(sms,allowAuto=!batch.manual)}catch(e:CancellationException){throw e}catch(_:Exception){failures++}
      if(i%10==0||i==batch.messages.lastIndex)withContext(Dispatchers.Main){importProgress=(i+1) to batch.messages.size}
     }
    }
@@ -271,7 +283,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   }
   refresh();if(snapshot.sms.count{it.status=="REVIEW"}>previousReviews)BankNotices.review(getApplication());if(failures>0)message=t("بعض الرسائل ما زالت محفوظة لإعادة المحاولة","Some encrypted messages remain for retry")
  }
- fun syncSms(){if(!locked&&!busy)perform{drainInboxInternal()}}
+ fun syncSms(){if(!locked&&!busy&&smsEnabled)perform{drainInboxInternal()}}
  fun processCapturedSms(){if(!locked&&!busy)perform{drainInboxInternal(true)}}
  fun confirmBank(e:BankEvent,account:Account,amount:String,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false){
   if(locked)return
