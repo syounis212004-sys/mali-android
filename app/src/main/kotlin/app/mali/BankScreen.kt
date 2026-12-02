@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -37,14 +38,14 @@ import java.math.BigDecimal
  var adding by remember{mutableStateOf(false)}
  var reviewing by remember{mutableStateOf<BankEvent?>(null)}
  var creatingAccount by remember{mutableStateOf<BankEvent?>(null)}
- var date by remember{mutableStateOf(LocalDate.now().minusDays(29).toString())}
- var endDate by remember{mutableStateOf(LocalDate.now().toString())}
- var custom by remember{mutableStateOf(false)}
- var period by remember{mutableStateOf("30")}
- var section by remember{mutableStateOf("IMPORT")}
+ var date by rememberSaveable{mutableStateOf(LocalDate.now().minusDays(29).toString())}
+ var endDate by rememberSaveable{mutableStateOf(LocalDate.now().toString())}
+ var custom by rememberSaveable{mutableStateOf(false)}
+ var period by rememberSaveable{mutableStateOf("30")}
+ var section by rememberSaveable{mutableStateOf("IMPORT")}
  var paste by remember{mutableStateOf(false)}
  var senderSearch by remember{mutableStateOf("")}
- var history by remember{mutableStateOf(false)}
+ var history by rememberSaveable{mutableStateOf(false)}
  var retention by remember{mutableStateOf(vm.retentionDays.toString())}
  val reviews=remember(vm.snapshot.sms){vm.snapshot.sms.filter{it.status=="REVIEW"}}
  Column(Modifier.fillMaxSize()){

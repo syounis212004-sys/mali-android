@@ -15,7 +15,7 @@ class MaliJourneyTest{
   val ctx=InstrumentationRegistry.getInstrumentation().targetContext
   val info=ctx.packageManager.getPackageInfo(ctx.packageName,PackageManager.GET_PERMISSIONS)
   val permissions=info.requestedPermissions.orEmpty().toSet()
-  assertFalse("android.permission.INTERNET" in permissions);assertFalse("android.permission.ACCESS_NETWORK_STATE" in permissions);assertTrue("android.permission.READ_SMS" in permissions);assertTrue("android.permission.RECEIVE_SMS" in permissions);assertEquals(PackageManager.PERMISSION_DENIED,ctx.checkSelfPermission("android.permission.READ_SMS"));assertEquals(PackageManager.PERMISSION_DENIED,ctx.checkSelfPermission("android.permission.RECEIVE_SMS"))
+  assertTrue("android.permission.INTERNET" in permissions);assertFalse("android.permission.ACCESS_NETWORK_STATE" in permissions);assertTrue("android.permission.READ_SMS" in permissions);assertTrue("android.permission.RECEIVE_SMS" in permissions);assertEquals(PackageManager.PERMISSION_DENIED,ctx.checkSelfPermission("android.permission.READ_SMS"));assertEquals(PackageManager.PERMISSION_DENIED,ctx.checkSelfPermission("android.permission.RECEIVE_SMS"))
   if(rule.onAllNodesWithTag("skipOnboarding").fetchSemanticsNodes().isNotEmpty())rule.onNodeWithTag("skipOnboarding").performClick()
   rule.onNodeWithTag("pin").assertExists()
   rule.onNodeWithTag("pin").performTextInput("123456")
@@ -23,6 +23,13 @@ class MaliJourneyTest{
   rule.onNodeWithTag("unlock").performClick()
   rule.waitUntil(30000){rule.onAllNodesWithTag("eye").fetchSemanticsNodes().isNotEmpty()}
   rule.onNodeWithTag("eye").assertExists()
+  // Network permission is only for user-requested updates; this journey runs without contacting the update source.
+  rule.onNodeWithTag("nav-MORE").performClick()
+  rule.onNodeWithTag("onlineUpdates").performScrollTo().performClick()
+  rule.onNodeWithTag("checkUpdate").assertExists().assertIsEnabled()
+  rule.onNodeWithTag("navBack").performClick()
+  rule.onNodeWithTag("nav-MORE").assertIsSelected()
+  rule.onNodeWithTag("nav-HOME").performClick()
   // Suggested senders must not grant SMS permissions or create approved mappings on selection.
   rule.onNodeWithText("المزيد").performClick()
   rule.onNodeWithTag("bankSms").performScrollTo().performClick()

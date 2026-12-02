@@ -118,3 +118,6 @@ docs/adr/
 
 ## Handoff
 هذه مسودة خطة P1 ومسار بقية المراحل؛ لا يمكن تثبيت أوامر جميع الوحدات قبل scaffold والتحقق من أسماء مهام Gradle، ويجب تحديثها وفق الواقع. لم ينفذ أو يشغل أي اختبار بعد. لا repo ولا مفتاح release متاحين في هذه المحادثة. بعد موافقة التصميم وإتاحة المستودع، تعتمد خطة P1 النهائية مع TDD ومراجعة مستقلة إذا توفر subagent، ثم يبدأ التنفيذ. لا يطلب من المستخدم إرسال أسرار التوقيع في المحادثة.
+
+## Amendment 2026-12-02
+The user's explicit request for online updates supersedes the original no-INTERNET constraint only for the signed release updater from 1.3.0 onward. Other privacy constraints and local financial data remain unchanged. See 2026-12-02-v1.3.0-online-updates.md.
