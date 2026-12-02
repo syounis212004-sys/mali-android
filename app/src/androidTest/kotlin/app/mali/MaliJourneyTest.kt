@@ -26,6 +26,7 @@ class MaliJourneyTest{
   // Suggested senders must not grant SMS permissions or create approved mappings on selection.
   rule.onNodeWithText("المزيد").performClick()
   rule.onNodeWithTag("bankSms").performScrollTo().performClick()
+  rule.onNodeWithText("المرسلون").performClick()
   rule.onNodeWithTag("senderPreset-BOP").performClick()
   rule.onNodeWithTag("senderAddress").assertTextContains("BOP")
   rule.onNodeWithTag("senderAuto").assertIsOff()
