@@ -56,7 +56,12 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   val link=(parsed as? BankResult.Candidate)?.let{mapping(snap,sender,it)}
   val a=snap.accounts.singleOrNull{it.id==link?.accountId}
   val template=snap.templates.singleOrNull{it.id==templateKey&&it.sender==sender}
-  val possibleDuplicate=snap.sms.any{it.sender==sender&&it.body==s.body&&(kotlin.math.abs(it.received-s.date)<=120000L||!allowAuto)}
+  val possibleDuplicate=snap.sms.any{old->
+   old.sender==sender&&old.body?.let(BankParser::normalize)==BankParser.normalize(s.body)&&
+    (kotlin.math.abs(old.received-s.date)<=120000L||!allowAuto||
+     (java.time.Instant.ofEpochMilli(old.received).atZone(java.time.ZoneId.systemDefault()).toLocalTime()==java.time.LocalTime.MIDNIGHT&&
+      java.time.Instant.ofEpochMilli(old.received).atZone(java.time.ZoneId.systemDefault()).toLocalDate()==java.time.Instant.ofEpochMilli(s.date).atZone(java.time.ZoneId.systemDefault()).toLocalDate()))
+  }
   val reason=when{
    possibleDuplicate->"possible duplicate"
    parsed is BankResult.Review->parsed.reason

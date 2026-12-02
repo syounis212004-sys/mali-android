@@ -152,7 +152,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   perform{
    val ctx=getApplication<Application>()
    withContext(Dispatchers.IO){val chars=pin.toCharArray();val raw=try{vault.unlock(chars)}finally{chars.fill('\u0000')};raw.fill(0);inbox.configure(false,emptySet())}
-   locked=true;snapshot=Snapshot();inboxKey=null;importPreview=null;restorePreview=null;availableSenders=emptyList();recoveryToken=null
+   locked=true;snapshot=Snapshot();inboxKey=null;importPreview=null;smsIssue="";importResult="";importProgress=null;restorePreview=null;availableSenders=emptyList();recoveryToken=null
    db?.close();db=null;repo=null
    withContext(Dispatchers.IO){
     BackupReminder.schedule(ctx,0);vault.destroy();BiometricVault(ctx).disable()
@@ -233,7 +233,9 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    if(start>end||end>LocalDate.now()){smsIssue=t("تحقق من ترتيب التاريخين وألا تكون النهاية في المستقبل.","Check date order; end cannot be in the future.");return@smsWork}
    val zone=ZoneId.systemDefault()
    val from=start.atStartOfDay(zone).toInstant().toEpochMilli();val until=end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-   importPreview=withContext(Dispatchers.IO){SmsImport.messages(getApplication(),snapshot.senders.map{it.address}.toSet(),from,until)}
+   val approved=snapshot.senders.map{it.address}.toSet()
+   val existing=snapshot.sms.map{it.id}.toHashSet()
+   importPreview=withContext(Dispatchers.IO){val batch=SmsImport.messages(getApplication(),approved,from,until);val fresh=batch.messages.filterNot{BankParser.eventId(it.sender,it.date,it.body) in existing};batch.copy(messages=fresh,duplicates=batch.messages.size-fresh.size)}
   }}
  }
  fun previewPastedSms(sender:String,body:String,date:String){
@@ -245,6 +247,8 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    require(day<=LocalDate.now())
    val timestamp=day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
    importResult=""
+   val key=BankParser.eventId(sender,timestamp,body.trim())
+   if(snapshot.sms.any{it.id==key}){smsIssue=t("هذه الرسالة اليدوية موجودة مسبقًا.","This manual message is already present.");return@smsWork}
    importPreview=SmsImport.Batch(listOf(IncomingSms(sender,timestamp,body.trim())),false,1,0,true)
   }}
  }
@@ -263,7 +267,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    }
    refresh()
    val added=snapshot.sms.filter{it.id !in previous};val captured=added.size
-   importResult=t("رسائل جديدة: $captured • تحتاج مراجعة: "+added.count{it.status=="REVIEW"}+" • تعذر معالجتها: $failures","New messages: $captured • Needs review: "+added.count{it.status=="REVIEW"}+" • Failed: $failures")
+   importResult=t("رسائل جديدة: $captured • تحتاج مراجعة: "+added.count{it.status=="REVIEW"}+" • مكررة: "+batch.duplicates+" • تعذر معالجتها: $failures","New messages: $captured • Needs review: "+added.count{it.status=="REVIEW"}+" • Duplicates: "+batch.duplicates+" • Failed: $failures")
    importPreview=null
    if(added.any{it.status=="REVIEW"})BankNotices.review(getApplication())
    if(failures>0)smsIssue=t("بعض الرسائل لم تُعالج. أعد استيراد الفترة نفسها؛ الحركات الموجودة لن تتكرر.","Some messages failed. Retry the same period; existing records are deduplicated.")

@@ -8,3 +8,5 @@
 
 - 1.1.0 verified 7/7 (run 46706984626), merged as 57b9dab. Debug signing certificates differ across runners, confirmed by comparing APK signing-block SHA-256 fingerprints. Owner-controlled Release signing is required; do not put keys in Git, artifacts or chat.
 - 1.2.0 planning branch introduces encrypted schema 3, plan items and linked payments, budget policies, filtered reports, encrypted receipt images and local APK checks. Appearance preferences and shortcut-only widget do not expose balances. Device-level and CI verification pending. 
+
+- 1.2.0 signed Release verified CI run 46815652347; Android 16 handset reported SMS import failure; generic catch obscured provider/permission/date/DB causes. 1.2.1 changes on fix/v1.2.1-sms-usability keep schema and signing, avoid complex provider SQL, explicit failure UI, date ranges, duplicate counts, review-only paste fallback, and API36 emulator. Do not claim device resolution until tested.

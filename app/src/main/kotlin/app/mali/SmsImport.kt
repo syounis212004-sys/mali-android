@@ -20,7 +20,7 @@ object SmsImport{
   }
   return result.values.toList()
  }
- data class Batch(val messages:List<IncomingSms>,val truncated:Boolean,val matched:Int,val skipped:Int,val manual:Boolean=false)
+ data class Batch(val messages:List<IncomingSms>,val truncated:Boolean,val matched:Int,val skipped:Int,val manual:Boolean=false,val duplicates:Int=0)
  internal fun collect(c:Cursor,addresses:Set<String>,from:Long,endExclusive:Long,body:(Long)->String?):Batch{
   require(from<endExclusive)
   val approved=addresses.map(BankParser::sender).toSet()
@@ -36,7 +36,7 @@ object SmsImport{
    if(text==null||!BankParser.eligible(text)){skipped++;continue}
    result.add(IncomingSms(sender,c.getLong(3).takeIf{it>0}?:date,text))
   }
-  return Batch(result,truncated,matched,skipped)
+  return Batch(result.sortedBy{it.date},truncated,matched,skipped)
  }
  fun messages(context:Context,addresses:Set<String>,from:Long,endExclusive:Long):Batch{
   requireRead(context);require(addresses.isNotEmpty()&&addresses.size<=500&&from<endExclusive)
@@ -48,8 +48,8 @@ object SmsImport{
    catch(_:android.database.sqlite.SQLiteException){resolver.query(inbox,columns,null,null,null)}
   return checkNotNull(cursor){"SMS provider unavailable"}.use{c->
    collect(c,addresses,from,endExclusive){id->
-    checkNotNull(resolver.query(inbox,arrayOf("address","date","body"),"_id = ?",arrayOf(id.toString()),null)){"SMS provider unavailable"}.use{row->
-     if(row.moveToFirst()&&row.getString(0)?.let(BankParser::sender) in approved&&row.getLong(1)>=from&&row.getLong(1)<endExclusive)row.getString(2) else null
+    checkNotNull(resolver.query(inbox,arrayOf("_id","address","date","body"),"_id = ?",arrayOf(id.toString()),null)){"SMS provider unavailable"}.use{row->
+     if(row.moveToFirst()&&row.getLong(0)==id&&row.getString(1)?.let(BankParser::sender) in approved&&row.getLong(2)>=from&&row.getLong(2)<endExclusive)row.getString(3) else null
     }
    }
   }

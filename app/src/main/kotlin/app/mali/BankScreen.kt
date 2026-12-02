@@ -159,7 +159,7 @@ import java.math.BigDecimal
   }
  }
  creatingAccount?.let{e->CreateBankAccountDialog(vm,e){creatingAccount=null}}
- vm.importPreview?.takeIf{vm.importProgress==null}?.let{batch->AlertDialog(onDismissRequest=vm::cancelImport,title={Text(vm.t("معاينة الاستيراد","Import preview"))},text={Text(vm.t("الرسائل المطابقة: ","Matching messages: ")+batch.matched+vm.t("\nالمؤهلة للمراجعة: ","\nEligible: ")+batch.messages.size+vm.t("\nغير المالية أو المستبعدة: ","\nExcluded: ")+batch.skipped+if(batch.truncated)vm.t("\nالفترة كبيرة؛ اختر فترة أقصر قبل الاستيراد.","\nRange too large; choose a shorter period before importing.")else if(batch.manual)vm.t("\nالإدخال اليدوي يحتاج مراجعة. تحقق أنه ليس مسجلًا مسبقًا.","\nManual entry requires review. Check that it is not already recorded.")else "")},confirmButton={TextButton(onClick={vm.applyImport();section="IMPORT"},enabled=!vm.busy&&!batch.truncated&&batch.messages.isNotEmpty()){Text(vm.t("استيراد","Import"))}},dismissButton={TextButton(onClick=vm::cancelImport){Text(vm.t("إلغاء","Cancel"))}})}
+ vm.importPreview?.takeIf{vm.importProgress==null}?.let{batch->AlertDialog(onDismissRequest=vm::cancelImport,title={Text(vm.t("معاينة الاستيراد","Import preview"))},text={Text(vm.t("الرسائل المطابقة: ","Matching messages: ")+batch.matched+vm.t("\nالمؤهلة للمراجعة: ","\nEligible: ")+batch.messages.size+vm.t("\nمستوردة سابقًا: ","\nAlready imported: ")+batch.duplicates+vm.t("\nغير المالية أو المستبعدة: ","\nExcluded: ")+batch.skipped+if(batch.truncated)vm.t("\nالفترة كبيرة؛ اختر فترة أقصر قبل الاستيراد.","\nRange too large; choose a shorter period before importing.")else if(batch.manual)vm.t("\nالإدخال اليدوي يحتاج مراجعة. تحقق أنه ليس مسجلًا مسبقًا.","\nManual entry requires review. Check that it is not already recorded.")else "")},confirmButton={TextButton(onClick={vm.applyImport();section="IMPORT"},enabled=!vm.busy&&!batch.truncated&&batch.messages.isNotEmpty()){Text(vm.t("استيراد","Import"))}},dismissButton={TextButton(onClick=vm::cancelImport){Text(vm.t("إلغاء","Cancel"))}})}
 }
 @Composable private fun reasonLabel(vm:MaliViewModel,reason:String)=when(reason){
  "account"->vm.t("ربط الحساب","Link account")
@@ -200,6 +200,7 @@ import java.math.BigDecimal
  val validAmount=runCatching{Money.parse(amount,Currency.valueOf(a.currency)).minor>0}.getOrDefault(false)
  AlertDialog(onDismissRequest=close,title={Text(vm.t("مراجعة الحركة","Review transaction"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text(e.sender,fontWeight=FontWeight.SemiBold)
+  if(e.reason=="possible duplicate")Text(vm.t("قد تكون الحركة مكررة. تحقق من السجل قبل التأكيد.","Possible duplicate. Check the ledger before confirming."),color=MaterialTheme.colorScheme.error)
   if(!vm.hidden&&reveal)Text(e.body.orEmpty(),style=MaterialTheme.typography.bodySmall)
   TextButton(onClick={reveal=!reveal},enabled=!vm.hidden){Text(if(reveal)vm.t("إخفاء النص","Hide text")else vm.t("عرض نص الرسالة","Show SMS text"))}
   if(vm.hidden){Text(vm.t("الأرقام مخفية. أظهر المبالغ من زر العين قبل المراجعة.","Amounts are hidden. Use the eye button before reviewing."));return@Column}
@@ -246,6 +247,7 @@ import java.math.BigDecimal
  val canOpen=a!=null&&parsed.balance!=null&&parsed.fee==null&&vm.snapshot.entries.none{it.accountId==a.id||it.otherId==a.id}
  AlertDialog(onDismissRequest=close,title={Text(vm.t("مراجعة التحويل","Review transfer"))},text={Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
   Text(vm.amount(parsed.amount),style=MaterialTheme.typography.headlineSmall)
+  if(e.reason=="possible duplicate")Text(vm.t("قد تكون الحركة مكررة. تحقق من السجل قبل التأكيد.","Possible duplicate. Check the ledger before confirming."),color=MaterialTheme.colorScheme.error)
   Text(if(parsed.income)vm.t("تحويل وارد","Incoming transfer")else vm.t("تحويل صادر","Outgoing transfer"))
   if(!vm.hidden&&parsed.merchant.isNotBlank())Text(vm.t("الطرف الآخر: ","Counterparty: ")+parsed.merchant)
   parsed.balance?.let{Text(vm.t("الرصيد بعد العملية: ","Reported balance: ")+vm.amount(it))}

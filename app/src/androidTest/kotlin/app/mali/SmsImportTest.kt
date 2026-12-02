@@ -11,6 +11,7 @@ class SmsImportTest {
    addRow(arrayOf(2L,"Unapproved",101L,101L))
    addRow(arrayOf(3L,"BOP",102L,102L))
    addRow(arrayOf(4L,"BOP",50L,50L))
+   addRow(arrayOf(5L,"BOP",200L,200L))
   }
   val batch=rows.use{SmsImport.collect(it,setOf("Jawwal Pay","BOP"),90L,200L){id->
    queried.add(id)
