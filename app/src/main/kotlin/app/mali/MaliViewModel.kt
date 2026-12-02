@@ -152,7 +152,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   perform{
    val ctx=getApplication<Application>()
    withContext(Dispatchers.IO){val chars=pin.toCharArray();val raw=try{vault.unlock(chars)}finally{chars.fill('\u0000')};raw.fill(0);inbox.configure(false,emptySet())}
-   locked=true;snapshot=Snapshot();inboxKey=null;importPreview=null;smsIssue="";importResult="";importProgress=null;restorePreview=null;availableSenders=emptyList();recoveryToken=null
+   locked=true;resetOnlineUpdate();dismissUpdate();snapshot=Snapshot();inboxKey=null;importPreview=null;smsIssue="";importResult="";importProgress=null;restorePreview=null;availableSenders=emptyList();recoveryToken=null
    db?.close();db=null;repo=null
    withContext(Dispatchers.IO){
     BackupReminder.schedule(ctx,0);vault.destroy();BiometricVault(ctx).disable()
@@ -167,7 +167,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
 
  fun lock(){
   if(busy){lockAfterWork=true;return}
-  locked=true;dismissUpdate();recoveryToken=null;snapshot=Snapshot();labHistory=emptyList();labResult=null;labKeys.clear();labBody="";labSender="";restorePreview=null;restoreSettings=null;message=""
+  locked=true;resetOnlineUpdate();dismissUpdate();recoveryToken=null;snapshot=Snapshot();labHistory=emptyList();labResult=null;labKeys.clear();labBody="";labSender="";restorePreview=null;restoreSettings=null;message=""
   inboxKey=null;availableSenders=emptyList();importPreview=null;smsIssue="";importResult="";importProgress=null;db?.close();db=null;repo=null;configured=vault.configured()
  }
  private suspend fun refresh(){
@@ -344,9 +344,43 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   withContext(Dispatchers.IO){val raw=ReceiptImages.read(getApplication(),uri);try{ReceiptRepository(checkNotNull(db)).add(entryId,raw)}finally{raw.fill(0)}};refresh()
  }}
  fun removeReceipt(id:String){if(!locked)perform{withContext(Dispatchers.IO){ReceiptRepository(checkNotNull(db)).remove(id)};refresh()}}
- fun verifyUpdate(uri:Uri){if(!locked)perform{verifiedUpdate=withContext(Dispatchers.IO){LocalUpdate.prepare(getApplication(),uri)};message=t("تمت مطابقة التوقيع والهوية والإصدار","Signer, package and version match")}}
- fun dismissUpdate(){verifiedUpdate?.delete();verifiedUpdate=null}
- fun installUpdate(){val file=verifiedUpdate?:return;if(!locked){try{LocalUpdate.install(getApplication(),file);verifiedUpdate=null}catch(_:Exception){message=t("تعذر فتح مثبت النظام","Could not open Android installer")}}}
+ var onlineRelease by mutableStateOf<UpdatePolicy.Release?>(null);private set
+ var updateState by mutableStateOf("IDLE");private set
+ var updateBytes by mutableLongStateOf(0);private set
+ private var updateJob:Job?=null
+ fun checkOnlineUpdate(){
+  if(locked||busy||updateJob?.isActive==true)return
+  dismissUpdate();onlineRelease=null;updateBytes=0;updateState="CHECKING"
+  updateJob=viewModelScope.launch{
+   try{
+    val release=OnlineUpdate.check()
+    if(!locked){onlineRelease=release.takeIf{it.isNewer(BuildConfig.VERSION_CODE.toLong())};updateState=if(onlineRelease!=null)"AVAILABLE" else "CURRENT"}
+   }catch(e:CancellationException){throw e}catch(_:Exception){if(!locked)updateState="CHECK_FAILED"}
+  }
+ }
+ fun downloadOnlineUpdate(){
+  val release=onlineRelease?:return
+  if(locked||busy||updateJob?.isActive==true||!release.isNewer(BuildConfig.VERSION_CODE.toLong()))return
+  dismissUpdate();updateBytes=0;updateState="DOWNLOADING"
+  updateJob=viewModelScope.launch{
+   val directory=java.io.File(getApplication<Application>().cacheDir,"local-update")
+   val file=java.io.File(directory,"Mali-online-"+UUID.randomUUID()+".apk")
+   var handedOff=false
+   try{
+    withContext(Dispatchers.IO){check(directory.isDirectory||directory.mkdirs())}
+    OnlineUpdate.download(release,file){bytes->withContext(Dispatchers.Main){updateBytes=bytes}}
+    updateState="VERIFYING"
+    withContext(Dispatchers.IO){LocalUpdate.verifyFile(getApplication(),file,release.code)}
+    if(!locked){verifiedUpdate=file;handedOff=true;updateState="READY"}
+   }catch(e:CancellationException){throw e}catch(_:Exception){if(!locked)updateState="DOWNLOAD_FAILED"}
+   finally{if(!handedOff)withContext(NonCancellable+Dispatchers.IO){file.delete()}}
+  }
+ }
+ fun cancelOnlineUpdate(){updateJob?.cancel();updateState=if(onlineRelease!=null)"AVAILABLE" else "IDLE";updateBytes=0}
+ fun resetOnlineUpdate(){cancelOnlineUpdate();onlineRelease=null;updateState="IDLE"}
+ fun verifyUpdate(uri:Uri){if(!locked&&updateJob?.isActive!=true)perform{dismissUpdate();verifiedUpdate=withContext(Dispatchers.IO){LocalUpdate.prepare(getApplication(),uri)};updateState="READY";message=t("تمت مطابقة التوقيع والهوية والإصدار","Signer, package and version match")}}
+ fun dismissUpdate(){verifiedUpdate?.delete();verifiedUpdate=null;if(updateState=="READY")updateState=if(onlineRelease!=null)"AVAILABLE" else "IDLE"}
+ fun installUpdate(){val file=verifiedUpdate?:return;if(!locked){try{LocalUpdate.install(getApplication(),file);verifiedUpdate=null;updateState="IDLE"}catch(_:Exception){message=t("تعذر فتح مثبت النظام. تحقق من السماح بتثبيت التطبيقات من مالي.","Could not open installer. Check permission to install from Mali.")}}}
  fun exportReport(uri:android.net.Uri,report:FinancialReport,format:String,redacted:Boolean){if(!locked&&!hidden)perform{
   withContext(Dispatchers.IO){checkNotNull(getApplication<Application>().contentResolver.openOutputStream(uri,"wt")).use{out->when(format){"CSV"->Reports.csv(report,redacted,out);"PDF"->Reports.pdf(report,redacted,out);"XLSX"->Reports.xlsx(report,redacted,out);else->error("format")}}}
   message=t("تم تصدير التقرير","Report exported")

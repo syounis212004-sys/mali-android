@@ -11,19 +11,23 @@ object LocalUpdate{
  fun verifyIdentity(packageName:String,installedName:String,version:Long,installedVersion:Long,signers:Set<String>,installedSigners:Set<String>){
   require(packageName==installedName&&version>installedVersion&&signers.isNotEmpty()&&signers==installedSigners){"APK identity, version or signature mismatch"}
  }
+ fun verifyFile(context:Context,file:File,expectedCode:Long?=null){
+  val pm=context.packageManager
+  val candidate=checkNotNull(pm.getPackageArchiveInfo(file.absolutePath,PackageManager.GET_SIGNING_CERTIFICATES))
+  val installed=pm.getPackageInfo(context.packageName,PackageManager.GET_SIGNING_CERTIFICATES)
+  verifyIdentity(candidate.packageName,installed.packageName,candidate.longVersionCode,installed.longVersionCode,certificates(candidate),certificates(installed))
+  if(expectedCode!=null)require(candidate.longVersionCode==expectedCode)
+ }
  fun prepare(context:Context,uri:Uri):File{
   val dir=File(context.cacheDir,"local-update").apply{mkdirs()}
-  dir.listFiles()?.forEach{it.delete()}
+  dir.listFiles()?.filter{it.name.startsWith("Mali-update")}?.forEach{it.delete()}
   val file=File(dir,"Mali-update.apk")
   try{
    checkNotNull(context.contentResolver.openInputStream(uri)).use{input->file.outputStream().use{output->
     val buffer=ByteArray(65536);var total=0L
     while(true){val n=input.read(buffer);if(n<0)break;total+=n;require(total<=150L*1024*1024);output.write(buffer,0,n)}
    }}
-   val pm=context.packageManager
-   val candidate=checkNotNull(pm.getPackageArchiveInfo(file.absolutePath,PackageManager.GET_SIGNING_CERTIFICATES))
-   val installed=pm.getPackageInfo(context.packageName,PackageManager.GET_SIGNING_CERTIFICATES)
-   verifyIdentity(candidate.packageName,installed.packageName,candidate.longVersionCode,installed.longVersionCode,certificates(candidate),certificates(installed))
+   verifyFile(context,file)
    return file
   }catch(e:Exception){file.delete();throw e}
  }
