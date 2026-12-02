@@ -210,3 +210,6 @@ erDiagram
 - https://developer.android.com/identity/data/autobackup
 - https://developer.android.com/about/versions/12/behavior-changes-12
 - https://developer.android.com/privacy-and-security/keystore
+
+## قرار لاحق معتمد من المستخدم — 2026-12-02
+يُستثنى تنزيل تحديث التطبيق من القيد السابق على INTERNET ابتداءً من 1.3.0. اتصال HTTPS اختياري يطلبه المستخدم، من مصدر الإصدارات العام الثابت فقط، دون إرسال الرسائل أو أي بيانات مالية أو بيانات اعتماد. يتحقق التطبيق من الحجم وSHA-256 والهوية والتوقيع والإصدار الأعلى ويترك التثبيت لنظام أندرويد. تبقى باقي القيود الأصلية سارية. التفاصيل في خطة 1.3.0.
