@@ -28,6 +28,8 @@ import java.math.BigDecimal
 @Composable fun BankScreen(vm:MaliViewModel){
  val ctx=LocalContext.current
  var permissionTick by remember{mutableIntStateOf(0)}
+ val owner=androidx.activity.compose.LocalActivity.current as? androidx.lifecycle.LifecycleOwner
+ DisposableEffect(owner){val observer=androidx.lifecycle.LifecycleEventObserver{_,event->if(event==androidx.lifecycle.Lifecycle.Event.ON_RESUME)permissionTick++};owner?.lifecycle?.addObserver(observer);onDispose{owner?.lifecycle?.removeObserver(observer)}}
  val read=remember(permissionTick){ctx.checkSelfPermission(Manifest.permission.READ_SMS)==PackageManager.PERMISSION_GRANTED}
  val receive=remember(permissionTick){ctx.checkSelfPermission(Manifest.permission.RECEIVE_SMS)==PackageManager.PERMISSION_GRANTED}
  val launcher=rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){result->permissionTick++;vm.updateSmsEnabled(result.values.any{it}||ctx.checkSelfPermission(Manifest.permission.READ_SMS)==PackageManager.PERMISSION_GRANTED||ctx.checkSelfPermission(Manifest.permission.RECEIVE_SMS)==PackageManager.PERMISSION_GRANTED)}
@@ -35,34 +37,57 @@ import java.math.BigDecimal
  var adding by remember{mutableStateOf(false)}
  var reviewing by remember{mutableStateOf<BankEvent?>(null)}
  var creatingAccount by remember{mutableStateOf<BankEvent?>(null)}
- var date by remember{mutableStateOf(LocalDate.now().minusMonths(1).toString())}
+ var date by remember{mutableStateOf(LocalDate.now().minusDays(29).toString())}
+ var endDate by remember{mutableStateOf(LocalDate.now().toString())}
+ var custom by remember{mutableStateOf(false)}
+ var period by remember{mutableStateOf("30")}
+ var section by remember{mutableStateOf("IMPORT")}
+ var paste by remember{mutableStateOf(false)}
  var senderSearch by remember{mutableStateOf("")}
  var history by remember{mutableStateOf(false)}
  var retention by remember{mutableStateOf(vm.retentionDays.toString())}
- val reviews=vm.snapshot.sms.filter{it.status=="REVIEW"}
- LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,12.dp,18.dp,32.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-  item{
+ val reviews=remember(vm.snapshot.sms){vm.snapshot.sms.filter{it.status=="REVIEW"}}
+ Column(Modifier.fillMaxSize()){
+  // Keep all four sections visible on narrow RTL screens. Each section starts at its top.
+  Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=4.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
+   val sections=listOf("IMPORT" to vm.t("استيراد","Import"),"REVIEW" to (vm.t("مراجعة","Review")+" ("+reviews.size+")"),"SETUP" to vm.t("المرسلون","Senders"),"HISTORY" to vm.t("السجل والإعدادات","History & settings"))
+   sections.chunked(2).forEach{pair->
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+     pair.forEach{(v,l)->FilterChip(selected=section==v,onClick={section=v},label={Text(l,maxLines=2)},modifier=Modifier.weight(1f).heightIn(min=48.dp).testTag("bankSection-"+v))}
+    }
+   }
+  }
+  key(section){
+  LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("bankList"),contentPadding=PaddingValues(18.dp,8.dp,18.dp,32.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+  if(vm.smsIssue.isNotBlank())item{Surface(color=MaterialTheme.colorScheme.errorContainer,shape=RoundedCornerShape(16.dp)){Column(Modifier.fillMaxWidth().padding(14.dp)){
+   Text(vm.smsIssue,color=MaterialTheme.colorScheme.onErrorContainer)
+   if(!read)TextButton(onClick={ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+ctx.packageName)))}){Text(vm.t("فتح معلومات التطبيق","Open app info"))}
+   TextButton(onClick=vm::clearSmsIssue){Text(vm.t("إغلاق التنبيه","Dismiss"))}
+  }}}
+  if(section=="IMPORT")item{
    Surface(shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.primaryContainer){
     Column(Modifier.fillMaxWidth().padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
      Row(verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Shield,null);Spacer(Modifier.width(10.dp));Text(vm.t("رسائلي البنكية","Bank messages"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)}
      Text(vm.t("لا يقرأ مالي رسائلك إلا بعد موافقتك. يستبعد المرسلين غير المعتمدين ورموز التحقق قبل الحفظ. يمكن انتحال اسم المرسل، لذا راجع الحركات.","Mali reads SMS only with your permission. Unapproved senders and verification codes are rejected before storage. Sender names may be spoofed; review transactions."))
-     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(vm.t("تفعيل قراءة الرسائل","Enable bank SMS"),modifier=Modifier.weight(1f));Switch(vm.smsEnabled,onCheckedChange={if(it)launcher.launch(arrayOf(Manifest.permission.READ_SMS,Manifest.permission.RECEIVE_SMS))else vm.updateSmsEnabled(false)},enabled=!vm.busy,modifier=Modifier.testTag("smsOptIn"))}
+     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(vm.t("تفعيل قراءة الرسائل","Enable bank SMS"),modifier=Modifier.weight(1f));Switch(vm.smsEnabled,onCheckedChange={if(it){if(read||receive)vm.updateSmsEnabled(true)else launcher.launch(arrayOf(Manifest.permission.READ_SMS,Manifest.permission.RECEIVE_SMS))}else vm.updateSmsEnabled(false)},enabled=!vm.busy,modifier=Modifier.testTag("smsOptIn"))}
      Text(vm.t("الاستيراد: ","Import: ")+(if(read)vm.t("مسموح","allowed")else vm.t("غير مسموح","not allowed"))+" • "+vm.t("الاستقبال: ","Receive: ")+(if(receive)vm.t("مسموح","allowed")else vm.t("غير مسموح","not allowed")),style=MaterialTheme.typography.bodySmall)
      if(!read||!receive)OutlinedButton(onClick={launcher.launch(arrayOf(Manifest.permission.READ_SMS,Manifest.permission.RECEIVE_SMS))},enabled=!vm.busy){Text(vm.t("طلب الصلاحيات","Request permissions"))}
+     if(!read)TextButton(onClick={ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+ctx.packageName)))}){Text(vm.t("إعدادات إذن الرسائل","SMS permission settings"))}
     }
    }
   }
+  if(section=="SETUP"){
   item{Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("المرسلون المعتمدون","Approved senders"),style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f));IconButton(onClick={senderEditor=null;adding=true}){Icon(Icons.Default.Add,vm.t("إضافة مرسل","Add sender"))}}}
   if(vm.snapshot.senders.isEmpty())item{Text(vm.t("أضف اسم المرسل كما يظهر في الرسالة تمامًا.","Add the sender exactly as shown in the message."),color=MaterialTheme.colorScheme.onSurfaceVariant)}
   item{
    Text(vm.t("مرسلون مقترحون في فلسطين","Suggested senders in Palestine"),style=MaterialTheme.typography.titleSmall)
    Text(vm.t("تحقق من اسم المرسل في هاتفك واربط الحساب ثم احفظ. لا تُعتمد الاقتراحات تلقائيًا.","Verify the sender on your phone, link an account, then save. Suggestions are not enabled automatically."),style=MaterialTheme.typography.bodySmall)
-   Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+   Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){
     listOf("BOP" to vm.t("بنك فلسطين","Bank of Palestine"),"Jawwal Pay" to vm.t("جوال باي","Jawwal Pay")).forEach{(address,label)->
      val already=vm.snapshot.senders.any{BankParser.sender(it.address)==BankParser.sender(address)}
-     OutlinedButton(onClick={senderEditor=BankSender(BankParser.sender(address),address,null,null,false);adding=true},enabled=!already&&!vm.busy,modifier=Modifier.testTag("senderPreset-"+address)){Text(label+" · "+address)}
+     OutlinedButton(onClick={senderEditor=BankSender(BankParser.sender(address),address,null,null,false);adding=true},enabled=!already&&!vm.busy,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("senderPreset-"+address)){Text(label+" · "+address)}
     }
-    OutlinedButton(onClick={senderEditor=null;adding=true},enabled=!vm.busy,modifier=Modifier.testTag("senderPreset-PalPay")){Text(vm.t("بال باي · إدخال يدوي","PalPay · enter manually"))}
+    OutlinedButton(onClick={senderEditor=null;adding=true},enabled=!vm.busy,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("senderPreset-PalPay")){Text(vm.t("بال باي · إدخال يدوي","PalPay · enter manually"))}
    }
   }
   items(vm.snapshot.senders,key={it.id}){s->
@@ -75,25 +100,47 @@ import java.math.BigDecimal
   }
   item{OutlinedButton(onClick={vm.loadSenders()},enabled=read&&vm.smsEnabled&&!vm.busy,modifier=Modifier.fillMaxWidth()){Text(vm.t("اختيار من أسماء مرسلي الهاتف","Choose from phone senders"))}}
   if(vm.availableSenders.isNotEmpty())item{Column{Text(vm.t("الأسماء فقط، دون نص الرسائل","Sender names only, no message bodies"));OutlinedTextField(senderSearch,{senderSearch=it.take(100)},label={Text(vm.t("بحث عن المرسل","Find sender"))},singleLine=true,modifier=Modifier.fillMaxWidth());vm.availableSenders.filter{it.contains(senderSearch,true)}.take(30).forEach{s->TextButton(onClick={senderEditor=BankSender(BankParser.sender(s),s,null,null);adding=true}){Text(s)}};if(vm.availableSenders.size>30)Text(vm.t("أدخل الاسم يدويًا إن لم يظهر هنا","Enter the sender manually if not listed"))}}
-  item{HorizontalDivider();Text(vm.t("استيراد الرسائل القديمة","Import older messages"),style=MaterialTheme.typography.titleMedium)}
-  item{
-   OutlinedTextField(date,{date=it.take(10)},label={Text(vm.t("من تاريخ YYYY-MM-DD","From YYYY-MM-DD"))},modifier=Modifier.fillMaxWidth(),singleLine=true)
-   Button(onClick={vm.previewImport(date)},enabled=read&&vm.smsEnabled&&vm.snapshot.senders.isNotEmpty()&&!vm.busy,modifier=Modifier.fillMaxWidth().padding(top=6.dp)){Text(vm.t("معاينة الاستيراد","Preview import"))}
-   OutlinedButton(onClick={vm.processCapturedSms()},enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text(vm.t("معالجة الوارد المشفر","Process encrypted inbox"))}
   }
+  if(section=="IMPORT"){
+   item{Surface(shape=RoundedCornerShape(20.dp),color=MaterialTheme.colorScheme.surface){Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    Text(vm.t("استيراد الرسائل القديمة","Import older messages"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
+    Text(vm.t("المرسلون المعتمدون: ","Approved senders: ")+vm.snapshot.senders.size)
+    if(vm.snapshot.senders.isEmpty())Button(onClick={section="SETUP"},modifier=Modifier.fillMaxWidth()){Text(vm.t("أضف مرسلًا بنكيًا","Add bank sender"))}
+    else OutlinedButton(onClick={section="SETUP"},modifier=Modifier.fillMaxWidth()){Text(vm.t("إدارة المرسلين","Manage senders"))}
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+     listOf("7" to vm.t("آخر أسبوع","7 days"),"30" to vm.t("آخر شهر","30 days"),"90" to vm.t("3 أشهر","90 days"),"CUSTOM" to vm.t("مخصص","Custom")).forEach{(v,l)->FilterChip(period==v,{period=v;custom=v=="CUSTOM";if(!custom){date=LocalDate.now().minusDays(v.toLong()-1).toString();endDate=LocalDate.now().toString()}},{Text(l)})}
+    }
+    Text(date+" — "+endDate,style=MaterialTheme.typography.bodySmall)
+    if(custom){
+     OutlinedButton(onClick={chooseSmsDate(ctx,date){date=it}},modifier=Modifier.fillMaxWidth()){Text(vm.t("من: ","From: ")+date)}
+     OutlinedButton(onClick={chooseSmsDate(ctx,endDate){endDate=it}},modifier=Modifier.fillMaxWidth()){Text(vm.t("إلى: ","To: ")+endDate)}
+    }
+    Button(onClick={vm.previewImport(date,endDate)},enabled=read&&vm.smsEnabled&&vm.snapshot.senders.isNotEmpty()&&!vm.busy,modifier=Modifier.fillMaxWidth().testTag("previewImport")){Text(vm.t("البحث عن الرسائل المالية","Find financial messages"))}
+    if(!read||!vm.smsEnabled)Text(vm.t("فعّل قراءة الرسائل أولًا لتتمكن من الاستيراد.","Enable reading first to import."),style=MaterialTheme.typography.bodySmall)
+    vm.importProgress?.let{(done,total)->LinearProgressIndicator(progress={if(total==0)0f else done.toFloat()/total},modifier=Modifier.fillMaxWidth());Text("$done / $total")}
+    if(vm.importResult.isNotBlank()){Text(vm.importResult);Button(onClick={section="REVIEW"},modifier=Modifier.fillMaxWidth()){Text(vm.t("انتقل إلى المراجعة","Open reviews"))}}
+    OutlinedButton(onClick={paste=true},enabled=!vm.busy&&vm.snapshot.senders.isNotEmpty(),modifier=Modifier.fillMaxWidth()){Text(vm.t("إدخال رسالة مالية يدويًا","Paste a financial SMS manually"))}
+    OutlinedButton(onClick={vm.processCapturedSms()},enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text(vm.t("معالجة الوارد المشفر","Process encrypted inbox"))}
+   }}}
+  }
+  if(section=="REVIEW"){
+  item{if(vm.hidden)OutlinedButton(onClick=vm::toggleHidden,modifier=Modifier.fillMaxWidth()){Text(vm.t("إظهار المبالغ للمراجعة","Show amounts to review"))}}
   item{
    Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("مركز المراجعة","Review inbox"),style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f));AssistChip(onClick={},label={Text(reviews.size.toString())})}
    if(reviews.isEmpty())Text(vm.t("لا رسائل تحتاج مراجعة","Nothing to review"),color=MaterialTheme.colorScheme.onSurfaceVariant)
   }
   items(reviews,key={it.id}){e->
-   val p=e.body?.let(BankParser::parse) as? BankResult.Candidate
+   val p=remember(e.body){e.body?.let(BankParser::parse) as? BankResult.Candidate}
    Surface(shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface){Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
     Row{Text(e.sender,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Text(p?.let{vm.amount(it.amount)}?:vm.t("غير مؤكد","Uncertain"))}
+    if(!vm.hidden&&p!=null){Text(if(p.transfer)vm.t("تحويل","Transfer") else if(p.refund)vm.t("استرداد","Refund") else if(p.income)vm.t("دخل","Income") else vm.t("مصروف","Expense"),style=MaterialTheme.typography.labelMedium);if(p.merchant.isNotBlank())Text(p.merchant,style=MaterialTheme.typography.bodySmall)}
     Text(Instant.ofEpochMilli(e.received).atZone(ZoneId.systemDefault()).toLocalDate().toString(),style=MaterialTheme.typography.labelSmall)
     Text(vm.t("السبب: ","Reason: ")+reasonLabel(vm,e.reason),style=MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={reviewing=e},enabled=!vm.busy){Text(vm.t("مراجعة","Review"))};OutlinedButton(onClick={vm.ignoreBank(e,false)},enabled=!vm.busy){Text(vm.t("تجاهل","Ignore"))}}
    }}
   }
+  }
+  if(section=="HISTORY"){
   item{Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("السجل","History"),style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f));TextButton(onClick={history=!history}){Text(if(history)vm.t("إخفاء","Hide")else vm.t("عرض","Show"))}}}
   if(history)items(vm.snapshot.sms.filter{it.status!="REVIEW"},key={it.id}){e->
    Column(Modifier.fillMaxWidth().padding(8.dp)){Text(e.sender+" • "+when(e.status){"POSTED"->vm.t("مسجلة","Posted");"DUPLICATE"->vm.t("مكررة","Duplicate");else->vm.t("متجاهلة","Ignored")});if(e.reason=="balance mismatch")Text(vm.t("اختلاف رصيد البنك والدفتر","Bank/ledger balance mismatch"),color=MaterialTheme.colorScheme.error);if(e.body!=null){Text(if(vm.hidden)"••••••" else e.body.orEmpty(),style=MaterialTheme.typography.bodySmall);TextButton(onClick={vm.redactBank(e)}){Text(vm.t("حذف النص دون الحركة","Delete text only"))}}}
@@ -102,11 +149,16 @@ import java.math.BigDecimal
   items(vm.snapshot.templates,key={"t"+it.id}){t->Row(verticalAlignment=Alignment.CenterVertically){Text(t.sender+" • "+t.category,modifier=Modifier.weight(1f));TextButton(onClick={vm.removeTemplate(t)}){Text(vm.t("إلغاء","Remove"))}}}
   items(vm.snapshot.rules,key={"r"+it.id}){r->Row(verticalAlignment=Alignment.CenterVertically){Text(r.label,modifier=Modifier.weight(1f));TextButton(onClick={vm.removeRule(r)}){Text(vm.t("إلغاء","Remove"))}}}
   item{OutlinedTextField(retention,{retention=it.filter(Char::isDigit).take(4)},label={Text(vm.t("أيام حفظ نصوص العمليات","Days to retain posted texts"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true,modifier=Modifier.fillMaxWidth());TextButton(onClick={retention.toIntOrNull()?.let(vm::setRetention)},enabled=retention.toIntOrNull() in 1..3650){Text(vm.t("حفظ مدة الاحتفاظ","Save retention"))}}
+  }
+  }
+  }
  }
+ if(paste)PasteSmsDialog(vm){paste=false}
  if(adding)SenderDialog(vm,senderEditor){adding=false}
  reviewing?.let{e->
   val p=e.body?.let(BankParser::parse) as? BankResult.Candidate
   when{
+   p!=null&&p.transfer&&vm.snapshot.accounts.none{it.currency==p.amount.currency.name}->CreateBankAccountDialog(vm,e){reviewing=null}
    p!=null&&p.transfer->TransferReview(vm,e){reviewing=null}
    p!=null&&p.refund->RefundReview(vm,e){reviewing=null}
    vm.snapshot.accounts.isEmpty()&&p!=null->{CreateBankAccountDialog(vm,e){reviewing=null}}
@@ -115,7 +167,7 @@ import java.math.BigDecimal
   }
  }
  creatingAccount?.let{e->CreateBankAccountDialog(vm,e){creatingAccount=null}}
- vm.importPreview?.let{batch->AlertDialog(onDismissRequest=vm::cancelImport,title={Text(vm.t("معاينة الاستيراد","Import preview"))},text={Text(vm.t("عدد الرسائل المؤهلة: ","Eligible messages: ")+batch.messages.size+if(batch.truncated)vm.t("\nتم بلوغ حد الدفعة؛ اختر فترة أقصر للرسائل المتبقية.","\nBatch limit reached; select a shorter period for remaining messages.")else "")},confirmButton={TextButton(onClick=vm::applyImport,enabled=!vm.busy){Text(vm.t("استيراد","Import"))}},dismissButton={TextButton(onClick=vm::cancelImport){Text(vm.t("إلغاء","Cancel"))}})}
+ vm.importPreview?.takeIf{vm.importProgress==null}?.let{batch->AlertDialog(onDismissRequest=vm::cancelImport,title={Text(vm.t("معاينة الاستيراد","Import preview"))},text={Text(vm.t("الرسائل المطابقة: ","Matching messages: ")+batch.matched+vm.t("\nالمؤهلة للمراجعة: ","\nEligible: ")+batch.messages.size+vm.t("\nمستوردة سابقًا: ","\nAlready imported: ")+batch.duplicates+vm.t("\nغير المالية أو المستبعدة: ","\nExcluded: ")+batch.skipped+if(batch.truncated)vm.t("\nالفترة كبيرة؛ اختر فترة أقصر قبل الاستيراد.","\nRange too large; choose a shorter period before importing.")else if(batch.manual)vm.t("\nالإدخال اليدوي يحتاج مراجعة. تحقق أنه ليس مسجلًا مسبقًا.","\nManual entry requires review. Check that it is not already recorded.")else "")},confirmButton={TextButton(onClick={vm.applyImport();section="IMPORT"},enabled=!vm.busy&&!batch.truncated&&batch.messages.isNotEmpty()){Text(vm.t("استيراد","Import"))}},dismissButton={TextButton(onClick=vm::cancelImport){Text(vm.t("إلغاء","Cancel"))}})}
 }
 @Composable private fun reasonLabel(vm:MaliViewModel,reason:String)=when(reason){
  "account"->vm.t("ربط الحساب","Link account")
@@ -156,6 +208,7 @@ import java.math.BigDecimal
  val validAmount=runCatching{Money.parse(amount,Currency.valueOf(a.currency)).minor>0}.getOrDefault(false)
  AlertDialog(onDismissRequest=close,title={Text(vm.t("مراجعة الحركة","Review transaction"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text(e.sender,fontWeight=FontWeight.SemiBold)
+  if(e.reason=="possible duplicate")Text(vm.t("قد تكون الحركة مكررة. تحقق من السجل قبل التأكيد.","Possible duplicate. Check the ledger before confirming."),color=MaterialTheme.colorScheme.error)
   if(!vm.hidden&&reveal)Text(e.body.orEmpty(),style=MaterialTheme.typography.bodySmall)
   TextButton(onClick={reveal=!reveal},enabled=!vm.hidden){Text(if(reveal)vm.t("إخفاء النص","Hide text")else vm.t("عرض نص الرسالة","Show SMS text"))}
   if(vm.hidden){Text(vm.t("الأرقام مخفية. أظهر المبالغ من زر العين قبل المراجعة.","Amounts are hidden. Use the eye button before reviewing."));return@Column}
@@ -180,7 +233,7 @@ import java.math.BigDecimal
 @Composable private fun CreateBankAccountDialog(vm:MaliViewModel,e:BankEvent,close:()->Unit){
  val parsed=e.body?.let(BankParser::parse) as? BankResult.Candidate?:return
  var name by remember{mutableStateOf(e.sender+parsed.suffix?.let{" • "+it}.orEmpty())}
- var type by remember{mutableStateOf("BANK")}
+ var type by remember{mutableStateOf(if(BankParser.sender(e.sender)=="JAWWAL PAY")"WALLET" else "BANK")}
  AlertDialog(onDismissRequest=close,title={Text(vm.t("حساب مقترح","Suggested account"))},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text(vm.t("استُخرجت العملة وآخر أرقام الحساب من الرسالة. تأكد من عدم وجود حساب مماثل.","Currency and suffix came from the message. Confirm you do not already have this account."))
   Text(parsed.amount.currency.name+if(vm.hidden)"" else parsed.suffix?.let{" • "+it}.orEmpty())
@@ -195,13 +248,14 @@ import java.math.BigDecimal
  val accounts=vm.snapshot.accounts.filter{it.currency==parsed.amount.currency.name}
  var learn by remember{mutableStateOf(false)}
  var external by remember{mutableStateOf(false)}
- var accountId by remember{mutableStateOf(mapped?.accountId.orEmpty())}
+ var accountId by remember{mutableStateOf(mapped?.accountId?:accounts.singleOrNull()?.id.orEmpty())}
  var category by remember{mutableStateOf("")}
  var opening by remember{mutableStateOf(false)}
  val a=accounts.firstOrNull{it.id==accountId}
  val canOpen=a!=null&&parsed.balance!=null&&parsed.fee==null&&vm.snapshot.entries.none{it.accountId==a.id||it.otherId==a.id}
  AlertDialog(onDismissRequest=close,title={Text(vm.t("مراجعة التحويل","Review transfer"))},text={Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
   Text(vm.amount(parsed.amount),style=MaterialTheme.typography.headlineSmall)
+  if(e.reason=="possible duplicate")Text(vm.t("قد تكون الحركة مكررة. تحقق من السجل قبل التأكيد.","Possible duplicate. Check the ledger before confirming."),color=MaterialTheme.colorScheme.error)
   Text(if(parsed.income)vm.t("تحويل وارد","Incoming transfer")else vm.t("تحويل صادر","Outgoing transfer"))
   if(!vm.hidden&&parsed.merchant.isNotBlank())Text(vm.t("الطرف الآخر: ","Counterparty: ")+parsed.merchant)
   parsed.balance?.let{Text(vm.t("الرصيد بعد العملية: ","Reported balance: ")+vm.amount(it))}
@@ -237,4 +291,25 @@ import java.math.BigDecimal
   if(originals.isEmpty())Text(vm.t("لا يوجد مصروف مطابق قابل للاسترداد.","No eligible original expense."))
   originals.take(100).forEach{o->Row(Modifier.fillMaxWidth().clickable{selected=o.id},verticalAlignment=Alignment.CenterVertically){RadioButton(selected==o.id,{selected=o.id});Column(Modifier.weight(1f)){Text(o.title);Text(vm.amount(Money(Currency.valueOf(o.currency),o.minor)),style=MaterialTheme.typography.bodySmall)}}}
  }},confirmButton={TextButton(onClick={originals.firstOrNull{it.id==selected}?.let{vm.confirmBankRefund(e,it)};close()},enabled=selected.isNotBlank()&&!vm.hidden&&!vm.busy){Text(vm.t("تأكيد الاسترداد","Confirm refund"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
+}
+
+private fun chooseSmsDate(ctx:android.content.Context,current:String,onSelected:(String)->Unit){
+ val day=runCatching{SmsImport.parseDate(current)}.getOrDefault(LocalDate.now())
+ android.app.DatePickerDialog(ctx,{_,year,month,dayOfMonth->onSelected(LocalDate.of(year,month+1,dayOfMonth).toString())},day.year,day.monthValue-1,day.dayOfMonth).apply{
+  datePicker.maxDate=System.currentTimeMillis()
+ }.show()
+}
+@Composable private fun PasteSmsDialog(vm:MaliViewModel,close:()->Unit){
+ val ctx=LocalContext.current
+ val senders=vm.snapshot.senders.distinctBy{BankParser.sender(it.address)}
+ var sender by remember{mutableStateOf(senders.firstOrNull()?.address.orEmpty())}
+ var body by remember{mutableStateOf("")}
+ var date by remember{mutableStateOf(LocalDate.now().toString())}
+ AlertDialog(onDismissRequest=close,title={Text(vm.t("إدخال رسالة مالية","Paste a financial SMS"))},text={Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+  Text(vm.t("انسخ الرسالة المالية فقط من تطبيق الرسائل. لا تُدخل رموز التحقق أو كلمات المرور.","Copy only the financial SMS from Messages. Never paste verification codes or passwords."))
+  Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){senders.forEach{s->FilterChip(sender==s.address,{sender=s.address},{Text(s.address)})}}
+  OutlinedButton(onClick={chooseSmsDate(ctx,date){date=it}},modifier=Modifier.fillMaxWidth()){Text(vm.t("تاريخ الرسالة: ","Message date: ")+date)}
+  OutlinedTextField(body,{body=it.take(4096)},label={Text(vm.t("نص الرسالة المالية","Financial SMS text"))},modifier=Modifier.fillMaxWidth(),minLines=3,maxLines=6)
+  Text(vm.t("ستنتقل الرسالة إلى المعاينة ثم المراجعة، وليس التسجيل التلقائي.","The message goes to preview and review, not automatic posting."),style=MaterialTheme.typography.bodySmall)
+ }},confirmButton={TextButton(onClick={vm.previewPastedSms(sender,body,date);body="";close()},enabled=sender.isNotBlank()&&body.isNotBlank()&&!vm.busy){Text(vm.t("معاينة","Preview"))}},dismissButton={TextButton(onClick={body="";close()}){Text(vm.t("إلغاء","Cancel"))}})
 }

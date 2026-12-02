@@ -58,7 +58,7 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
   if(vm.configured&&vm.recoveryReady)TextButton(onClick={recovery=true},enabled=!vm.busy){Text(vm.t("نسيت الرمز","Forgot PIN"))}
   if(vm.busy)CircularProgressIndicator(Modifier.padding(12.dp))
   if(vm.message.isNotEmpty())Text(vm.message,color=MaterialTheme.colorScheme.error)
-  Text(vm.t("نسخة تجريبية 1.2.0 • لا صلاحية إنترنت","1.2.0 preview • no Internet permission"),style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(top=18.dp))
+  Text(vm.t("نسخة تجريبية 1.2.1 • لا صلاحية إنترنت","1.2.1 preview • no Internet permission"),style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(top=18.dp))
  }
  if(recovery)AlertDialog(onDismissRequest={recovery=false;token="";newPin="";newConfirm=""},title={Text(vm.t("استرداد الخزنة","Recover vault"))},text={Column(Modifier.verticalScroll(rememberScrollState())){
   OutlinedTextField(token,{token=it.take(43)},label={Text(vm.t("مفتاح الاسترداد","Recovery key"))},visualTransformation=PasswordVisualTransformation())
@@ -73,17 +73,18 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
  var entryKind by remember{mutableStateOf("EXPENSE")}
  val feedback=androidx.compose.ui.platform.LocalHapticFeedback.current
  LaunchedEffect(vm.shortcut){when(vm.shortcut){"REVIEW"->page=Page.BANK;"BUDGET"->page=Page.BUDGET;"EXPENSE","INCOME","TRANSFER"->{page=Page.MOVES;entryKind=vm.shortcut;dialog=if(vm.snapshot.accounts.isEmpty())"account" else "entry"}};if(vm.shortcut.isNotBlank())vm.consumeShortcut()}
- val items=listOf(Page.HOME to Icons.Default.Home,Page.ACCOUNTS to Icons.Default.AccountBalanceWallet,Page.MOVES to Icons.Default.ReceiptLong,Page.BUDGET to Icons.Default.PieChart,Page.MORE to Icons.Default.MoreHoriz)
- fun label(p:Page)=when(p){Page.HOME->vm.t("الرئيسية","Home");Page.ACCOUNTS->vm.t("الحسابات","Accounts");Page.MOVES->vm.t("الحركات","Activity");Page.BUDGET->vm.t("الميزانية","Budget");Page.MORE->vm.t("المزيد","More");Page.LAB->vm.t("مختبر الرسائل","SMS lab");Page.BANK->vm.t("الرسائل البنكية","Bank SMS");Page.LEDGER->vm.t("المحاسبة","Ledger");Page.SECURITY->vm.t("الأمان","Security");Page.PLANNING->vm.t("التخطيط","Planning");Page.REPORTS->vm.t("التقارير","Reports");Page.RECEIPTS->vm.t("الفواتير","Receipts")}
+ val items=listOf(Page.HOME to Icons.Default.Home,Page.ACCOUNTS to Icons.Default.AccountBalanceWallet,Page.MOVES to Icons.Default.ReceiptLong,Page.BANK to Icons.Default.Message,Page.MORE to Icons.Default.MoreHoriz)
+ fun label(p:Page)=when(p){Page.HOME->vm.t("الرئيسية","Home");Page.ACCOUNTS->vm.t("الحسابات","Accounts");Page.MOVES->vm.t("الحركات","Activity");Page.BUDGET->vm.t("الميزانية","Budget");Page.MORE->vm.t("المزيد","More");Page.LAB->vm.t("مختبر الرسائل","SMS lab");Page.BANK->vm.t("الرسائل","SMS");Page.LEDGER->vm.t("المحاسبة","Ledger");Page.SECURITY->vm.t("الأمان","Security");Page.PLANNING->vm.t("التخطيط","Planning");Page.REPORTS->vm.t("التقارير","Reports");Page.RECEIPTS->vm.t("الفواتير","Receipts")}
+ androidx.activity.compose.BackHandler(enabled=page!=Page.HOME&&dialog.isEmpty()){page=if(page !in items.map{it.first})Page.MORE else Page.HOME}
  val snack=remember{SnackbarHostState()}
  LaunchedEffect(vm.message){if(vm.message.isNotBlank()){snack.showSnackbar(vm.message);vm.clearMessage()}}
  Scaffold(containerColor=MaterialTheme.colorScheme.background,snackbarHost={SnackbarHost(snack)},
   topBar={TopAppBar(title={Column{Text(if(page==Page.HOME)vm.t("مالي","MALI")else label(page),fontWeight=FontWeight.Bold);if(page==Page.HOME)Text(vm.t("دفترك المالي الخاص","Your private ledger"),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}},actions={
-   if(page==Page.LAB||page==Page.BANK||page==Page.LEDGER||page==Page.SECURITY||page==Page.PLANNING||page==Page.REPORTS||page==Page.RECEIPTS)IconButton(onClick={page=Page.MORE}){Icon(Icons.Default.Close,vm.t("رجوع","Back"))}
+   if(page==Page.LAB||page==Page.BUDGET||page==Page.LEDGER||page==Page.SECURITY||page==Page.PLANNING||page==Page.REPORTS||page==Page.RECEIPTS)IconButton(onClick={page=Page.MORE}){Icon(Icons.Default.Close,vm.t("رجوع","Back"))}
    IconButton(onClick={vm.toggleHidden()},modifier=Modifier.testTag("eye")){Icon(if(vm.hidden)Icons.Default.VisibilityOff else Icons.Default.Visibility,vm.t(if(vm.hidden)"إظهار المبالغ" else "إخفاء المبالغ",if(vm.hidden)"Show amounts" else "Hide amounts"))}
    IconButton(onClick={vm.lock()}){Icon(Icons.Default.Lock,vm.t("قفل","Lock"))}
   })},
-  bottomBar={if(!wide)NavigationBar{items.forEach{(p,icon)->NavigationBarItem(selected=page==p||((page==Page.LAB||page==Page.BANK)&&p==Page.MORE),onClick={page=p;if(vm.haptics)feedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)},icon={Icon(icon,null)},label={Text(label(p),maxLines=1)})}}},
+  bottomBar={if(!wide)NavigationBar{items.forEach{(p,icon)->NavigationBarItem(selected=page==p||(page !in items.map{it.first}&&p==Page.MORE),onClick={page=p;if(vm.haptics)feedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)},icon={Icon(icon,null)},label={Text(label(p),maxLines=1)})}}},
   floatingActionButton={if(page in listOf(Page.HOME,Page.MOVES,Page.ACCOUNTS,Page.BUDGET))ExtendedFloatingActionButton(onClick={dialog=when(page){Page.ACCOUNTS->"account";Page.BUDGET->"budget";else->if(vm.snapshot.accounts.isEmpty())"account" else "entry"}},icon={Icon(Icons.Default.Add,null)},text={Text(when(page){Page.ACCOUNTS->vm.t("حساب","Account");Page.BUDGET->vm.t("ميزانية","Budget");else->vm.t("إضافة","Add")})})}
  ){padding->
   Row(Modifier.fillMaxSize().padding(padding)){
@@ -92,11 +93,11 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
    Box(Modifier.widthIn(max=900.dp).fillMaxSize()){
    Crossfade(targetState=page,animationSpec=if(vm.reduceMotion)androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(180),label="navigation") { target->
     when(target){
-     Page.HOME->Home(vm,{page=Page.ACCOUNTS},{page=Page.MOVES},{dialog="account"},{dialog="entry"})
+     Page.HOME->Home(vm,{page=Page.ACCOUNTS},{page=Page.MOVES},{dialog="account"},{dialog="entry"},bank={page=Page.BANK},planning={page=Page.PLANNING},reports={page=Page.REPORTS},budget={page=Page.BUDGET})
      Page.ACCOUNTS->AccountList(vm)
      Page.MOVES->ActivityList(vm)
      Page.BUDGET->BudgetList(vm)
-     Page.MORE->Settings(vm,{page=Page.LAB},{page=Page.BANK},{page=Page.LEDGER},{page=Page.SECURITY},{page=Page.PLANNING},{page=Page.REPORTS},{page=Page.RECEIPTS},documentActive)
+     Page.MORE->Settings(vm,{page=Page.LAB},{page=Page.BANK},{page=Page.LEDGER},{page=Page.SECURITY},{page=Page.PLANNING},{page=Page.REPORTS},{page=Page.RECEIPTS},{page=Page.BUDGET},documentActive)
      Page.BANK->BankScreen(vm)
      Page.LEDGER->LedgerScreen(vm)
      Page.SECURITY->SecurityScreen(vm)
@@ -119,7 +120,7 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
 @Composable private fun SectionTitle(title:String,action:String?=null,onClick:()->Unit={}){
  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(title,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f));if(action!=null)TextButton(onClick=onClick){Text(action)}}
 }
-@Composable private fun Home(vm:MaliViewModel,accounts:()->Unit,moves:()->Unit,add:()->Unit,entry:()->Unit,preview:Snapshot?=null){
+@Composable private fun Home(vm:MaliViewModel,accounts:()->Unit,moves:()->Unit,add:()->Unit,entry:()->Unit,preview:Snapshot?=null,bank:(()->Unit)?=null,planning:(()->Unit)?=null,reports:(()->Unit)?=null,budget:(()->Unit)?=null){
  val s=preview?:vm.snapshot
  fun display(m:Money)=if(preview!=null)m.format()else vm.amount(m)
  fun monthly(k:Kind,c:Currency)=if(preview==null)vm.monthlyTotal(k,c)else app.mali.ledger.Ledger.total(k,c,s.activeEntries.map{it.journal()})
@@ -145,7 +146,21 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
   }
   item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){OutlinedButton(onClick=add,modifier=Modifier.weight(1f)){Icon(Icons.Default.Add,null);Text(vm.t("حساب جديد","New account"))};Button(onClick=if(s.accounts.isEmpty())add else entry,modifier=Modifier.weight(1f)){Icon(Icons.Default.Add,null);Text(vm.t("حركة","Transaction"))}}}
   }
-  "accounts"->{item{SectionTitle(vm.t("الحسابات","Accounts"),vm.t("عرض الكل","View all"),accounts)}
+  "accounts"->{
+  if(preview==null&&bank!=null&&planning!=null&&reports!=null&&budget!=null)item{
+   Surface(shape=RoundedCornerShape(20.dp),color=MaterialTheme.colorScheme.surface){Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    Text(vm.t("وصول سريع","Quick access"),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+     FilledTonalButton(onClick=bank,modifier=Modifier.weight(1f)){Text(vm.t("الرسائل","SMS")+" ("+s.sms.count{it.status=="REVIEW"}+")")}
+     FilledTonalButton(onClick=planning,modifier=Modifier.weight(1f)){Text(vm.t("التخطيط","Planning"))}
+    }
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+     OutlinedButton(onClick=budget,modifier=Modifier.weight(1f)){Text(vm.t("الميزانية","Budget"))}
+     OutlinedButton(onClick=reports,modifier=Modifier.weight(1f)){Text(vm.t("التقارير","Reports"))}
+    }
+   }}
+  }
+  item{SectionTitle(vm.t("الحسابات","Accounts"),vm.t("عرض الكل","View all"),accounts)}
   if(s.accounts.isEmpty())item{Empty(vm.t("أضف حسابك الأول","Add your first account"),vm.t("ابدأ برصيدك الحالي دون أي اتصال بنكي.","Start with your current balance. No bank connection."))}
   items(s.accounts.take(4),key={it.id}){AccountRow(vm,it,preview)}
   }
@@ -257,7 +272,7 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
   OutlinedTextField(value,{value=it.take(40)},label={Text(vm.t("المبلغ","Amount")+" "+a.currency)},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,modifier=Modifier.testTag("entryAmount"))
   OutlinedTextField(title,{title=it.take(150)},label={Text(vm.t("الوصف","Description"))},singleLine=true,modifier=Modifier.testTag("entryTitle"))
   if(kind!="TRANSFER")OutlinedTextField(category,{category=it.take(100)},label={Text(vm.t("التصنيف","Category"))},singleLine=true)
- }},confirmButton={TextButton(onClick={vm.addEntry(a,accounts.firstOrNull{it.id==otherId},Kind.valueOf(kind),value,title,if(kind=="TRANSFER")"" else category);close()},enabled=value.isNotBlank()&&title.isNotBlank()&&(kind!="TRANSFER"||otherId.isNotBlank())&&!vm.busy,modifier=Modifier.testTag("saveEntry")){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
+ }},confirmButton={TextButton(onClick={vm.addEntry(a,accounts.firstOrNull{it.id==otherId},Kind.valueOf(kind),value,title,if(kind=="TRANSFER")"" else category);close()},enabled=runCatching{Money.parse(value,Currency.valueOf(a.currency)).minor>0}.getOrDefault(false)&&title.isNotBlank()&&(kind!="TRANSFER"||otherId.isNotBlank())&&!vm.busy,modifier=Modifier.testTag("saveEntry")){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
 }
 @Composable private fun BudgetDialog(vm:MaliViewModel,close:()->Unit){
  var category by remember{mutableStateOf("")};var value by remember{mutableStateOf("")};var currency by remember{mutableStateOf("ILS")}
@@ -267,7 +282,7 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
   OutlinedTextField(value,{value=it.take(40)},label={Text(vm.t("الحد الشهري","Monthly limit"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true)
  }},confirmButton={TextButton(onClick={vm.addBudget(category.ifBlank{"*"},Currency.valueOf(currency),value);close()},enabled=value.isNotBlank()&&!vm.busy){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
 }
-@Composable private fun Settings(vm:MaliViewModel,lab:()->Unit,bank:()->Unit,ledger:()->Unit,security:()->Unit,planning:()->Unit,reports:()->Unit,receipts:()->Unit,documentActive:(Boolean)->Unit){
+@Composable private fun Settings(vm:MaliViewModel,lab:()->Unit,bank:()->Unit,ledger:()->Unit,security:()->Unit,planning:()->Unit,reports:()->Unit,receipts:()->Unit,budget:()->Unit,documentActive:(Boolean)->Unit){
  var pass by remember{mutableStateOf("")};var action by remember{mutableStateOf("")}
  var reminderPending by remember{mutableIntStateOf(0)}
  val reminderPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)vm.updateBackupReminder(reminderPending)}
@@ -277,6 +292,7 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
  val import=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->documentActive(false);if(uri!=null)vm.import(uri,pass);pass="";action=""}
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
   SectionTitle(vm.t("التخطيط المالي","Financial planning"))
+  OutlinedButton(onClick=budget,modifier=Modifier.fillMaxWidth()){Text(vm.t("الميزانيات","Budgets"))}
   Button(onClick=planning,modifier=Modifier.fillMaxWidth().testTag("planning")){Text(vm.t("الأهداف والأقساط والتقويم","Goals, installments & calendar"))}
   OutlinedButton(onClick=reports,modifier=Modifier.fillMaxWidth().testTag("reports")){Text(vm.t("التحليلات والتقارير","Analytics and reports"))}
   OutlinedButton(onClick=receipts,modifier=Modifier.fillMaxWidth()){Text(vm.t("صور الفواتير المشفرة","Encrypted receipts"))}
@@ -305,7 +321,7 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
   Text(vm.t("لقطات الشاشة معطلة. قفل عند مغادرة التطبيق. لا يوجد إذن إنترنت. قراءة الرسائل اختيارية.","Screenshots disabled. Locks on exit. No Internet permission. SMS is opt-in."))
   OutlinedButton(onClick={vm.lock()},modifier=Modifier.fillMaxWidth()){Text(vm.t("قفل الخزنة الآن","Lock vault now"))}
   OutlinedButton(onClick={documentActive(true);updatePicker.launch(arrayOf("application/vnd.android.package-archive","application/octet-stream"))},modifier=Modifier.fillMaxWidth(),enabled=!vm.busy){Text(vm.t("فحص تحديث APK محلي","Verify local APK update"))}
-  Text("MALI 1.2.0 • Preview",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+  Text("MALI 1.2.1 • Preview",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
  }
  vm.verifiedUpdate?.let{AlertDialog(onDismissRequest=vm::dismissUpdate,title={Text(vm.t("تحديث محلي مطابق","Matching local update"))},text={Text(vm.t("تطابق اسم الحزمة والشهادة ورقم الإصدار أعلى. سيتحقق مثبت أندرويد من سلامة APK ويطلب تأكيدك. خذ نسخة احتياطية أولًا.","Package and certificate match, version is newer. Android installer verifies APK integrity and asks for confirmation. Back up first."))},confirmButton={TextButton(onClick=vm::installUpdate){Text(vm.t("فتح المثبت","Open installer"))}},dismissButton={TextButton(onClick=vm::dismissUpdate){Text(vm.t("إلغاء","Cancel"))}})}
  if(action.isNotBlank())AlertDialog(onDismissRequest={action="";pass=""},title={Text(vm.t("كلمة مرور النسخة","Backup password"))},text={OutlinedTextField(pass,{pass=it.take(128)},label={Text(vm.t("6 أحرف على الأقل","At least 6 characters"))},visualTransformation=PasswordVisualTransformation(),singleLine=true)},confirmButton={TextButton(onClick={val selected=action;action="";documentActive(true);if(selected=="export")export.launch("Mali-backup.mali")else import.launch(arrayOf("application/octet-stream","*/*"))},enabled=pass.length>=6){Text(vm.t("متابعة","Continue"))}},dismissButton={TextButton(onClick={action="";pass=""}){Text(vm.t("إلغاء","Cancel"))}})

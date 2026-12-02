@@ -33,6 +33,20 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  var smsEnabled by mutableStateOf(prefs.getBoolean("smsEnabled",false));private set
  var availableSenders by mutableStateOf<List<String>>(emptyList());private set
  var importPreview by mutableStateOf<SmsImport.Batch?>(null);private set
+ var smsIssue by mutableStateOf("");private set
+ var importProgress by mutableStateOf<Pair<Int,Int>?>(null);private set
+ var importResult by mutableStateOf("");private set
+ fun clearSmsIssue(){smsIssue=""}
+ private fun smsFailure(e:Exception):String=when(e){
+  is SecurityException->t("النظام يمنع قراءة الرسائل. تحقق من إذن SMS والإعدادات المقيّدة.","Android denied SMS access. Check SMS permission and restricted settings.")
+  is java.time.format.DateTimeParseException->t("التاريخ غير صحيح. اختر فترة أو تاريخًا صالحًا.","Invalid date. Choose a valid date or period.")
+  is IllegalArgumentException->t("تعذر قبول طلب قراءة الرسائل. جرّب فترة أقصر وتحقق من الإذن.","SMS query was rejected. Try a shorter period and check permission.")
+  is android.database.sqlite.SQLiteException->t("تعذر قراءة قاعدة الرسائل أو حفظها محليًا. أعد المحاولة بفترة أقصر.","Could not read or save SMS locally. Retry with a shorter period.")
+  else->t("تعذر الوصول إلى صندوق الرسائل أو حفظ الدفعة. أعد فتح التطبيق وحاول مجددًا.","Unable to access inbox or save batch. Reopen the app and retry.")
+ }
+ private suspend fun smsWork(block:suspend ()->Unit){
+  smsIssue="";try{block()}catch(e:CancellationException){throw e}catch(e:Exception){smsIssue=smsFailure(e)}
+ }
  var retentionDays by mutableStateOf(prefs.getInt("retentionDays",90));private set
  private var db:MaliDatabase?=null
  private var repo:JournalRepository?=null
@@ -138,7 +152,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   perform{
    val ctx=getApplication<Application>()
    withContext(Dispatchers.IO){val chars=pin.toCharArray();val raw=try{vault.unlock(chars)}finally{chars.fill('\u0000')};raw.fill(0);inbox.configure(false,emptySet())}
-   locked=true;snapshot=Snapshot();inboxKey=null;importPreview=null;restorePreview=null;availableSenders=emptyList();recoveryToken=null
+   locked=true;snapshot=Snapshot();inboxKey=null;importPreview=null;smsIssue="";importResult="";importProgress=null;restorePreview=null;availableSenders=emptyList();recoveryToken=null
    db?.close();db=null;repo=null
    withContext(Dispatchers.IO){
     BackupReminder.schedule(ctx,0);vault.destroy();BiometricVault(ctx).disable()
@@ -154,7 +168,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  fun lock(){
   if(busy){lockAfterWork=true;return}
   locked=true;dismissUpdate();recoveryToken=null;snapshot=Snapshot();labHistory=emptyList();labResult=null;labKeys.clear();labBody="";labSender="";restorePreview=null;restoreSettings=null;message=""
-  inboxKey=null;availableSenders=emptyList();importPreview=null;db?.close();db=null;repo=null;configured=vault.configured()
+  inboxKey=null;availableSenders=emptyList();importPreview=null;smsIssue="";importResult="";importProgress=null;db?.close();db=null;repo=null;configured=vault.configured()
  }
  private suspend fun refresh(){
   snapshot=withContext(Dispatchers.IO){checkNotNull(repo).snapshot()}
@@ -171,7 +185,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   if(locked)return
   perform{smsEnabled=enabled;prefs.edit().putBoolean("smsEnabled",enabled).apply();syncInboxConfig();if(enabled)drainInboxInternal()}
  }
- fun loadSenders(){if(!locked)perform{availableSenders=withContext(Dispatchers.IO){SmsImport.senders(getApplication())}}}
+ fun loadSenders(){if(!locked)perform{smsWork{availableSenders=withContext(Dispatchers.IO){SmsImport.senders(getApplication())};if(availableSenders.isEmpty())smsIssue=t("لم يرجع النظام أسماء مرسلين. يمكنك إدخال الاسم يدويًا.","Android returned no senders. Enter the sender manually.")}}}
  fun saveSender(address:String,accountId:String?,suffix:String,auto:Boolean){
   if(locked)return
   perform{
@@ -209,15 +223,56 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   refresh();message=if(ok)t("تم ربط الاسترداد بالمصروف","Refund linked to original expense")else t("الاسترداد يحتاج مراجعة","Refund needs review")
  }}
  fun removeSender(s:BankSender){if(!locked)perform{withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).removeSender(s.id)};refresh();syncInboxConfig()}}
- fun previewImport(date:String){
-  if(locked||!smsEnabled)return
-  perform{val from=LocalDate.parse(date).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();importPreview=withContext(Dispatchers.IO){SmsImport.messages(getApplication(),snapshot.senders.map{it.address}.toSet(),from)}}
+ fun previewImport(date:String,endDate:String){
+  if(locked)return
+  if(!smsEnabled||!SmsImport.canRead(getApplication())){smsIssue=t("فعّل قراءة الرسائل أولًا من الصلاحيات.","Enable SMS reading first.");return}
+  if(snapshot.senders.isEmpty()){smsIssue=t("أضف مرسلًا بنكيًا أولًا.","Add an approved sender first.");return}
+  perform{smsWork{
+   importResult="";importPreview=null
+   val start=SmsImport.parseDate(date);val end=SmsImport.parseDate(endDate)
+   if(start>end||end>LocalDate.now()){smsIssue=t("تحقق من ترتيب التاريخين وألا تكون النهاية في المستقبل.","Check date order; end cannot be in the future.");return@smsWork}
+   val zone=ZoneId.systemDefault()
+   val from=start.atStartOfDay(zone).toInstant().toEpochMilli();val until=end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+   val approved=snapshot.senders.map{it.address}.toSet()
+   val existing=snapshot.sms.map{it.id}.toHashSet()
+   importPreview=withContext(Dispatchers.IO){val batch=SmsImport.messages(getApplication(),approved,from,until);val fresh=batch.messages.filterNot{BankParser.eventId(it.sender,it.date,it.body) in existing};batch.copy(messages=fresh,duplicates=batch.messages.size-fresh.size)}
+  }}
  }
- fun cancelImport(){importPreview=null}
- fun applyImport(){val batch=importPreview?:return;if(!locked)perform{
-  withContext(Dispatchers.IO){val e=BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db)));batch.messages.forEach{e.accept(it)}}
-  importPreview=null;refresh();if(snapshot.sms.any{it.status=="REVIEW"})BankNotices.review(getApplication());message=t("اكتمل استيراد الرسائل المحددة","Selected messages imported")
- }}
+ fun previewPastedSms(sender:String,body:String,date:String){
+  if(locked||busy)return
+  if(snapshot.senders.none{BankParser.sender(it.address)==BankParser.sender(sender)}){smsIssue=t("اختر مرسلًا معتمدًا.","Choose an approved sender.");return}
+  if(!BankParser.eligible(body)){smsIssue=t("النص ليس عملية مالية مؤهلة أو يحتوي على معلومات حساسة. لم يُحفظ.","Not an eligible financial SMS or contains sensitive information. Nothing saved.");return}
+  perform{smsWork{
+   val day=SmsImport.parseDate(date)
+   require(day<=LocalDate.now())
+   val timestamp=day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+   importResult=""
+   val key=BankParser.eventId(sender,timestamp,body.trim())
+   if(snapshot.sms.any{it.id==key}){smsIssue=t("هذه الرسالة اليدوية موجودة مسبقًا.","This manual message is already present.");return@smsWork}
+   importPreview=SmsImport.Batch(listOf(IncomingSms(sender,timestamp,body.trim())),false,1,0,true)
+  }}
+ }
+ fun cancelImport(){if(!busy)importPreview=null}
+ fun applyImport(){val batch=importPreview?:return;if(!locked&&!batch.truncated)perform{smsWork{
+  var failures=0
+  val previous=snapshot.sms.map{it.id}.toSet()
+  importProgress=0 to batch.messages.size
+  try{
+   val engine=BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db)))
+   withContext(Dispatchers.IO){
+    for((i,sms) in batch.messages.withIndex()){
+     try{engine.accept(sms,allowAuto=!batch.manual)}catch(e:CancellationException){throw e}catch(_:Exception){failures++}
+     if(i%10==0||i==batch.messages.lastIndex)withContext(Dispatchers.Main){importProgress=(i+1) to batch.messages.size}
+    }
+   }
+   refresh()
+   val added=snapshot.sms.filter{it.id !in previous};val captured=added.size
+   importResult=t("رسائل جديدة: $captured • تحتاج مراجعة: "+added.count{it.status=="REVIEW"}+" • مكررة: "+batch.duplicates+" • تعذر معالجتها: $failures","New messages: $captured • Needs review: "+added.count{it.status=="REVIEW"}+" • Duplicates: "+batch.duplicates+" • Failed: $failures")
+   importPreview=null
+   if(added.any{it.status=="REVIEW"})BankNotices.review(getApplication())
+   if(failures>0)smsIssue=t("بعض الرسائل لم تُعالج. أعد استيراد الفترة نفسها؛ الحركات الموجودة لن تتكرر.","Some messages failed. Retry the same period; existing records are deduplicated.")
+  }finally{importProgress=null}
+ }}}
  private suspend fun drainInboxInternal(force:Boolean=false){
   if(!smsEnabled&&!force)return
   val previousReviews=snapshot.sms.count{it.status=="REVIEW"}
@@ -232,7 +287,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   }
   refresh();if(snapshot.sms.count{it.status=="REVIEW"}>previousReviews)BankNotices.review(getApplication());if(failures>0)message=t("بعض الرسائل ما زالت محفوظة لإعادة المحاولة","Some encrypted messages remain for retry")
  }
- fun syncSms(){if(!locked&&!busy)perform{drainInboxInternal()}}
+ fun syncSms(){if(!locked&&!busy&&smsEnabled)perform{drainInboxInternal()}}
  fun processCapturedSms(){if(!locked&&!busy)perform{drainInboxInternal(true)}}
  fun confirmBank(e:BankEvent,account:Account,amount:String,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false){
   if(locked)return

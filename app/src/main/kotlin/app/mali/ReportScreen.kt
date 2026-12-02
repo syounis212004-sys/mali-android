@@ -25,10 +25,19 @@ import java.math.BigInteger
  var currency by remember{mutableStateOf("ILS")};var account by remember{mutableStateOf("")};var category by remember{mutableStateOf("")}
  var showDetails by remember{mutableStateOf(false)};var export by remember{mutableStateOf("")};var redact by remember{mutableStateOf(true)}
  var pending by remember{mutableStateOf<FinancialReport?>(null)}
- val report=remember(vm.snapshot,from,to,currency,account,category,previousFrom,previousTo){runCatching{
-  require(previousFrom.isBlank()==previousTo.isBlank())
-  Reports.build(vm.snapshot,ReportFilter(LocalDate.parse(from),LocalDate.parse(to),Currency.valueOf(currency),account,category),previousFrom.takeIf{it.isNotBlank()}?.let(LocalDate::parse),previousTo.takeIf{it.isNotBlank()}?.let(LocalDate::parse))
- }.getOrNull()}
+ var report by remember{mutableStateOf<FinancialReport?>(null)}
+ var loading by remember{mutableStateOf(true)}
+ val reportSnapshot=vm.snapshot
+ LaunchedEffect(reportSnapshot,from,to,currency,account,category,previousFrom,previousTo){
+  loading=true;report=null
+  kotlinx.coroutines.delay(180)
+  val f=from;val t=to;val c=currency;val a=account;val cat=category;val pf=previousFrom;val pt=previousTo
+  report=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){runCatching{
+   require(pf.isBlank()==pt.isBlank())
+   Reports.build(reportSnapshot,ReportFilter(LocalDate.parse(f),LocalDate.parse(t),Currency.valueOf(c),a,cat),pf.takeIf{it.isNotBlank()}?.let(LocalDate::parse),pt.takeIf{it.isNotBlank()}?.let(LocalDate::parse))
+  }.getOrNull()}
+  loading=false
+ }
  val csv=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")){uri->documentActive(false);val r=pending;pending=null;if(uri!=null&&r!=null)vm.exportReport(uri,r,"CSV",redact)}
  val pdf=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){uri->documentActive(false);val r=pending;pending=null;if(uri!=null&&r!=null)vm.exportReport(uri,r,"PDF",redact)}
  val xlsx=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")){uri->documentActive(false);val r=pending;pending=null;if(uri!=null&&r!=null)vm.exportReport(uri,r,"XLSX",redact)}
@@ -41,7 +50,7 @@ import java.math.BigInteger
    Text(vm.t("فترة مقارنة اختيارية YYYY-MM-DD","Optional comparison period YYYY-MM-DD"))
    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(previousFrom,{previousFrom=it.take(10)},label={Text(vm.t("من","From"))},modifier=Modifier.weight(1f),singleLine=true);OutlinedTextField(previousTo,{previousTo=it.take(10)},label={Text(vm.t("إلى","To"))},modifier=Modifier.weight(1f),singleLine=true)}
   }
-  if(report==null)item{Text(vm.t("تحقق من تواريخ الفترتين","Check the date ranges"),color=MaterialTheme.colorScheme.error)}
+  if(loading)item{LinearProgressIndicator(Modifier.fillMaxWidth());Text(vm.t("حساب التقرير…","Calculating report…"))}else if(report==null)item{Text(vm.t("تحقق من تواريخ الفترتين","Check the date ranges"),color=MaterialTheme.colorScheme.error)}
   report?.let{r->
    item{Surface(shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.primaryContainer){Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
     Text(vm.t("صافي التدفق","Net flow"),style=MaterialTheme.typography.titleMedium)
@@ -80,5 +89,5 @@ import java.math.BigInteger
  if(export.isNotBlank())AlertDialog(onDismissRequest={export=""},title={Text(vm.t("تصدير غير مشفر","Unencrypted export"))},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text(vm.t("الملف غير مشفر. اختر مكانًا محليًا وآمنًا ولا تشاركه دون مراجعة.","This file is unencrypted. Choose a safe local location and review it before sharing."))
   Row(verticalAlignment=Alignment.CenterVertically){Checkbox(redact,{redact=it});Text(vm.t("إزالة أسماء الحسابات والأوصاف","Remove account names and descriptions"))}
- }},confirmButton={TextButton(onClick={pending=report;val type=export;export="";documentActive(true);when(type){"CSV"->csv.launch("Mali-report.csv");"PDF"->pdf.launch("Mali-report.pdf");else->xlsx.launch("Mali-report.xlsx")}},enabled=report!=null&&!vm.hidden){Text(vm.t("تصدير","Export"))}},dismissButton={TextButton(onClick={export=""}){Text(vm.t("إلغاء","Cancel"))}})
+ }},confirmButton={TextButton(onClick={pending=report;val type=export;export="";documentActive(true);when(type){"CSV"->csv.launch("Mali-report.csv");"PDF"->pdf.launch("Mali-report.pdf");else->xlsx.launch("Mali-report.xlsx")}},enabled=report!=null&&!loading&&!vm.hidden){Text(vm.t("تصدير","Export"))}},dismissButton={TextButton(onClick={export=""}){Text(vm.t("إلغاء","Cancel"))}})
 }
