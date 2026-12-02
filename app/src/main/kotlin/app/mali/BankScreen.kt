@@ -47,18 +47,24 @@ import java.math.BigDecimal
  var history by remember{mutableStateOf(false)}
  var retention by remember{mutableStateOf(vm.retentionDays.toString())}
  val reviews=remember(vm.snapshot.sms){vm.snapshot.sms.filter{it.status=="REVIEW"}}
- LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,12.dp,18.dp,32.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-  item{
-   Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-    listOf("IMPORT" to vm.t("استيراد","Import"),"REVIEW" to (vm.t("مراجعة","Review")+" ("+reviews.size+")"),"SETUP" to vm.t("المرسلون","Senders"),"HISTORY" to vm.t("السجل والإعدادات","History & settings")).forEach{(v,l)->FilterChip(section==v,{section=v},{Text(l)})}
+ Column(Modifier.fillMaxSize()){
+  // Keep all four sections visible on narrow RTL screens. Each section starts at its top.
+  Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=4.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
+   val sections=listOf("IMPORT" to vm.t("استيراد","Import"),"REVIEW" to (vm.t("مراجعة","Review")+" ("+reviews.size+")"),"SETUP" to vm.t("المرسلون","Senders"),"HISTORY" to vm.t("السجل والإعدادات","History & settings"))
+   sections.chunked(2).forEach{pair->
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+     pair.forEach{(v,l)->FilterChip(selected=section==v,onClick={section=v},label={Text(l,maxLines=2)},modifier=Modifier.weight(1f).heightIn(min=48.dp).testTag("bankSection-"+v))}
+    }
    }
   }
+  key(section){
+  LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("bankList"),contentPadding=PaddingValues(18.dp,8.dp,18.dp,32.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
   if(vm.smsIssue.isNotBlank())item{Surface(color=MaterialTheme.colorScheme.errorContainer,shape=RoundedCornerShape(16.dp)){Column(Modifier.fillMaxWidth().padding(14.dp)){
    Text(vm.smsIssue,color=MaterialTheme.colorScheme.onErrorContainer)
    if(!read)TextButton(onClick={ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+ctx.packageName)))}){Text(vm.t("فتح معلومات التطبيق","Open app info"))}
    TextButton(onClick=vm::clearSmsIssue){Text(vm.t("إغلاق التنبيه","Dismiss"))}
   }}}
-  if(section=="IMPORT"||section=="SETUP")item{
+  if(section=="IMPORT")item{
    Surface(shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.primaryContainer){
     Column(Modifier.fillMaxWidth().padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
      Row(verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Shield,null);Spacer(Modifier.width(10.dp));Text(vm.t("رسائلي البنكية","Bank messages"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)}
@@ -76,12 +82,12 @@ import java.math.BigDecimal
   item{
    Text(vm.t("مرسلون مقترحون في فلسطين","Suggested senders in Palestine"),style=MaterialTheme.typography.titleSmall)
    Text(vm.t("تحقق من اسم المرسل في هاتفك واربط الحساب ثم احفظ. لا تُعتمد الاقتراحات تلقائيًا.","Verify the sender on your phone, link an account, then save. Suggestions are not enabled automatically."),style=MaterialTheme.typography.bodySmall)
-   Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+   Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){
     listOf("BOP" to vm.t("بنك فلسطين","Bank of Palestine"),"Jawwal Pay" to vm.t("جوال باي","Jawwal Pay")).forEach{(address,label)->
      val already=vm.snapshot.senders.any{BankParser.sender(it.address)==BankParser.sender(address)}
-     OutlinedButton(onClick={senderEditor=BankSender(BankParser.sender(address),address,null,null,false);adding=true},enabled=!already&&!vm.busy,modifier=Modifier.testTag("senderPreset-"+address)){Text(label+" · "+address)}
+     OutlinedButton(onClick={senderEditor=BankSender(BankParser.sender(address),address,null,null,false);adding=true},enabled=!already&&!vm.busy,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("senderPreset-"+address)){Text(label+" · "+address)}
     }
-    OutlinedButton(onClick={senderEditor=null;adding=true},enabled=!vm.busy,modifier=Modifier.testTag("senderPreset-PalPay")){Text(vm.t("بال باي · إدخال يدوي","PalPay · enter manually"))}
+    OutlinedButton(onClick={senderEditor=null;adding=true},enabled=!vm.busy,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("senderPreset-PalPay")){Text(vm.t("بال باي · إدخال يدوي","PalPay · enter manually"))}
    }
   }
   items(vm.snapshot.senders,key={it.id}){s->
@@ -143,6 +149,8 @@ import java.math.BigDecimal
   items(vm.snapshot.templates,key={"t"+it.id}){t->Row(verticalAlignment=Alignment.CenterVertically){Text(t.sender+" • "+t.category,modifier=Modifier.weight(1f));TextButton(onClick={vm.removeTemplate(t)}){Text(vm.t("إلغاء","Remove"))}}}
   items(vm.snapshot.rules,key={"r"+it.id}){r->Row(verticalAlignment=Alignment.CenterVertically){Text(r.label,modifier=Modifier.weight(1f));TextButton(onClick={vm.removeRule(r)}){Text(vm.t("إلغاء","Remove"))}}}
   item{OutlinedTextField(retention,{retention=it.filter(Char::isDigit).take(4)},label={Text(vm.t("أيام حفظ نصوص العمليات","Days to retain posted texts"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true,modifier=Modifier.fillMaxWidth());TextButton(onClick={retention.toIntOrNull()?.let(vm::setRetention)},enabled=retention.toIntOrNull() in 1..3650){Text(vm.t("حفظ مدة الاحتفاظ","Save retention"))}}
+  }
+  }
   }
  }
  if(paste)PasteSmsDialog(vm){paste=false}
