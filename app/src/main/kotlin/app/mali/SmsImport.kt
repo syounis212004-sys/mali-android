@@ -2,34 +2,56 @@ package app.mali
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.Cursor
 import android.provider.Telephony
+import app.mali.sms.BankParser
+import java.time.LocalDate
 object SmsImport{
+ private val inbox=Telephony.Sms.Inbox.CONTENT_URI
+ fun parseDate(text:String):LocalDate=LocalDate.parse(BankParser.normalize(text))
+ fun canRead(context:Context)=context.checkSelfPermission(Manifest.permission.READ_SMS)==PackageManager.PERMISSION_GRANTED
+ private fun requireRead(context:Context){if(!canRead(context))throw SecurityException("SMS permission")}
  fun senders(context:Context):List<String>{
-  check(context.checkSelfPermission(Manifest.permission.READ_SMS)==PackageManager.PERMISSION_GRANTED)
-  val result=linkedSetOf<String>()
-  context.contentResolver.query(Telephony.Sms.Inbox.CONTENT_URI,arrayOf("address"),null,null,"date DESC")?.use{c->
-   while(c.moveToNext()&&result.size<500){c.getString(0)?.takeIf{it.length in 1..100}?.let(result::add)}
+  requireRead(context)
+  val result=linkedMapOf<String,String>()
+  val cursor=checkNotNull(context.contentResolver.query(inbox,arrayOf("address"),null,null,null)){"SMS provider unavailable"}
+  cursor.use{c->
+   while(c.moveToNext()&&result.size<500){c.getString(0)?.trim()?.takeIf{it.length in 1..100}?.let{result.putIfAbsent(BankParser.sender(it),it)}}
   }
-  return result.toList()
+  return result.values.toList()
  }
- data class Batch(val messages:List<IncomingSms>,val truncated:Boolean)
- fun messages(context:Context,addresses:Set<String>,from:Long):Batch{
-  check(context.checkSelfPermission(Manifest.permission.READ_SMS)==PackageManager.PERMISSION_GRANTED)
-  if(addresses.isEmpty())return Batch(emptyList(),false)
-  require(addresses.size<=500)
+ data class Batch(val messages:List<IncomingSms>,val truncated:Boolean,val matched:Int,val skipped:Int)
+ internal fun collect(c:Cursor,addresses:Set<String>,from:Long,endExclusive:Long,body:(Long)->String?):Batch{
+  require(from<endExclusive)
+  val approved=addresses.map(BankParser::sender).toSet()
   val result=mutableListOf<IncomingSms>()
-  val args=(listOf(from.toString())+addresses.toList()).toTypedArray()
-  val selection="date>=? AND address COLLATE NOCASE IN ("+addresses.joinToString(","){"?"}+")"
-  var truncated=false
-  context.contentResolver.query(Telephony.Sms.Inbox.CONTENT_URI,arrayOf("address","date_sent","date","body"),selection,args,"date ASC")?.use{c->
-   while(c.moveToNext()){
-    val sender=c.getString(0)?:continue
-    val body=c.getString(3)?:continue
-    if(!app.mali.sms.BankParser.eligible(body))continue
-    if(result.size==5000){truncated=true;break}
-    result.add(IncomingSms(sender,c.getLong(1).takeIf{it>0}?:c.getLong(2),body))
+  var matched=0;var skipped=0;var truncated=false
+  while(c.moveToNext()){
+   val sender=c.getString(1)?:continue
+   val date=c.getLong(2)
+   if(date<from||date>=endExclusive||BankParser.sender(sender) !in approved)continue
+   if(matched>=5000){truncated=true;break}
+   matched++
+   val text=body(c.getLong(0))
+   if(text==null||!BankParser.eligible(text)){skipped++;continue}
+   result.add(IncomingSms(sender,c.getLong(3).takeIf{it>0}?:date,text))
+  }
+  return Batch(result,truncated,matched,skipped)
+ }
+ fun messages(context:Context,addresses:Set<String>,from:Long,endExclusive:Long):Batch{
+  requireRead(context);require(addresses.isNotEmpty()&&addresses.size<=500&&from<endExclusive)
+  val resolver=context.contentResolver
+  val approved=addresses.map(BankParser::sender).toSet()
+  val columns=arrayOf("_id","address","date","date_sent")
+  val cursor=try{resolver.query(inbox,columns,"date >= ? AND date < ?",arrayOf(from.toString(),endExclusive.toString()),"date ASC")}
+   catch(_:IllegalArgumentException){resolver.query(inbox,columns,null,null,null)}
+   catch(_:android.database.sqlite.SQLiteException){resolver.query(inbox,columns,null,null,null)}
+  return checkNotNull(cursor){"SMS provider unavailable"}.use{c->
+   collect(c,addresses,from,endExclusive){id->
+    checkNotNull(resolver.query(inbox,arrayOf("address","date","body"),"_id = ?",arrayOf(id.toString()),null)){"SMS provider unavailable"}.use{row->
+     if(row.moveToFirst()&&row.getString(0)?.let(BankParser::sender) in approved&&row.getLong(1)>=from&&row.getLong(1)<endExclusive)row.getString(2) else null
+    }
    }
   }
-  return Batch(result,truncated)
  }
 }
