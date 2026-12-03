@@ -4,14 +4,26 @@ import androidx.room.*
 data class BankSender(@PrimaryKey val id:String,val address:String,val accountId:String?,val suffix:String?,val auto:Boolean=false,
  @ColumnInfo(defaultValue="'SMS'") val channel:String="SMS",val packageName:String?=null,val signerSha256:String?=null,
  @ColumnInfo(defaultValue="0") val approvedAt:Long=0,@ColumnInfo(defaultValue="1") val enabled:Boolean=true)
-@Entity(tableName="bank_events",indices=[Index("received"),Index("referenceKey"),Index(value=["channel","deliveryKey"],unique=true)])
+@Entity(tableName="bank_events",indices=[Index("received"),Index("referenceKey"),Index(value=["channel","deliveryKey"],unique=true),Index(value=["hmacKeyId","bodyHmac"])])
 data class BankEvent(@PrimaryKey val id:String,val sender:String,val body:String?,val received:Long,val status:String="REVIEW",val reason:String="",val entryId:String?=null,val referenceKey:String?=null,
- @ColumnInfo(defaultValue="'SMS'") val channel:String="SMS",val deliveryKey:String?=null)
+ @ColumnInfo(defaultValue="'SMS'") val channel:String="SMS",val deliveryKey:String?=null,val bodyHmac:String?=null,val hmacKeyId:String?=null)
 @Entity(tableName="bank_templates")
 data class BankTemplate(@PrimaryKey val id:String,val sender:String,val category:String,val auto:Boolean=false)
 class BankRepository(private val db:MaliDatabase){
  private val dao=db.dao()
  private val ledger=JournalRepository(db)
+ suspend fun ensureDedupKeys():List<DedupKey> = db.withTransaction{
+  val keys=dao.dedupKeys()
+  if(keys.isNotEmpty())return@withTransaction keys
+  val secret=ByteArray(32).also(java.security.SecureRandom()::nextBytes)
+  val key=try{DedupKey(java.util.UUID.randomUUID().toString(),secret.joinToString(""){"%02x".format(it)})}finally{secret.fill(0)}
+  dao.insertDedupKey(key);listOf(key)
+ }
+ suspend fun scrubSensitive(isSensitive:(String)->Boolean)=db.withTransaction{
+  dao.sms().forEach{e->if(e.body?.let(isSensitive)==true){
+   dao.updateSms(e.copy(body=null,status=if(e.status=="REVIEW")"IGNORED" else e.status,reason=if(e.status=="REVIEW")"redacted sensitive" else e.reason,bodyHmac=null,hmacKeyId=null))
+  }}
+ }
  suspend fun sender(s:BankSender)=db.withTransaction{
   require(s.id.length in 1..100&&s.address.length in 1..100&&(s.accountId==null||dao.accounts().any{it.id==s.accountId}));require(s.channel in setOf("SMS","NOTIFICATION")&&(s.channel=="SMS"||s.packageName?.isNotBlank()==true&&s.signerSha256?.isNotBlank()==true&&s.accountId!=null));dao.putSender(s)
  }

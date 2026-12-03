@@ -59,6 +59,9 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
    bank.capture(BankEvent(key,sender,null,s.date,"IGNORED","not completed",channel=s.channel,deliveryKey=s.deliveryKey))
    return AcceptOutcome.IGNORED
   }
+  val keys=bank.ensureDedupKeys()
+  val digests=keys.associate{it.id to FinancialFingerprint.body(it.secret,sender,s.body)}
+  val active=keys.first()
   val link=(parsed as? BankResult.Candidate)?.let{mapping(snap,sender,it,s.channel)}
   val a=snap.accounts.singleOrNull{it.id==link?.accountId}
   val candidate=parsed as? BankResult.Candidate
@@ -78,7 +81,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   val possibleDuplicate=similarLedger||similarPending||snap.sms.any{old->
    if(old.status=="POSTED"&&old.referenceKey in refKeys)return@any false
    if(old.status=="IGNORED")return@any false
-   old.sender==sender&&old.body?.let(BankParser::normalize)==BankParser.normalize(s.body)&&
+   old.sender==sender&&(old.body?.let(BankParser::normalize)==BankParser.normalize(s.body)||(old.hmacKeyId!=null&&old.bodyHmac!=null&&digests[old.hmacKeyId]==old.bodyHmac))&&
     (kotlin.math.abs(old.received-s.date)<=120000L||!allowAuto||
      (java.time.Instant.ofEpochMilli(old.received).atZone(java.time.ZoneId.systemDefault()).toLocalTime()==java.time.LocalTime.MIDNIGHT&&
       java.time.Instant.ofEpochMilli(old.received).atZone(java.time.ZoneId.systemDefault()).toLocalDate()==java.time.Instant.ofEpochMilli(s.date).atZone(java.time.ZoneId.systemDefault()).toLocalDate()))
@@ -96,7 +99,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
    }
    else->"review"
   }
-  val event=BankEvent(key,sender,s.body,s.date,reason=reason,channel=s.channel,deliveryKey=s.deliveryKey)
+  val event=BankEvent(key,sender,s.body,s.date,reason=reason,channel=s.channel,deliveryKey=s.deliveryKey,bodyHmac=digests[active.id],hmacKeyId=active.id)
   if(!bank.capture(event))return AcceptOutcome.DUPLICATE
   if(allowAuto&&parsed is BankResult.Candidate&&parsed.transfer&&!possibleDuplicate){
    val updated=repo.bankSnapshot()

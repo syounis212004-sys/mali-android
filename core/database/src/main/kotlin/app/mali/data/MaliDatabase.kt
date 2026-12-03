@@ -16,12 +16,19 @@ data class Entry(@PrimaryKey val id:String,val accountId:String,val otherId:Stri
 data class Budget(@PrimaryKey val id:String,val category:String,val currency:String,val minor:Long)
 @Entity(tableName="rules")
 data class IgnoreRule(@PrimaryKey val id:String,val label:String)
-data class Snapshot(val accounts:List<Account> = emptyList(),val entries:List<Entry> = emptyList(),val budgets:List<Budget> = emptyList(),val rules:List<IgnoreRule> = emptyList(),val senders:List<BankSender> = emptyList(),val sms:List<BankEvent> = emptyList(),val templates:List<BankTemplate> = emptyList(),val categories:List<FinanceCategory> = emptyList(),val rates:List<FxQuote> = emptyList(),val quick:List<QuickEntry> = emptyList(),val splits:List<ExpenseSplit> = emptyList(),val revisions:List<EntryRevision> = emptyList(),val plans:List<PlanItem> = emptyList(),val planPayments:List<PlanPayment> = emptyList(),val budgetPolicies:List<BudgetPolicy> = emptyList(),val receipts:List<Receipt> = emptyList()){
+@Entity(tableName="dedup_keys")
+data class DedupKey(@PrimaryKey val id:String,val secret:String){
+ override fun toString()="DedupKey(redacted)"
+}
+data class Snapshot(val accounts:List<Account> = emptyList(),val entries:List<Entry> = emptyList(),val budgets:List<Budget> = emptyList(),val rules:List<IgnoreRule> = emptyList(),val senders:List<BankSender> = emptyList(),val sms:List<BankEvent> = emptyList(),val templates:List<BankTemplate> = emptyList(),val categories:List<FinanceCategory> = emptyList(),val rates:List<FxQuote> = emptyList(),val quick:List<QuickEntry> = emptyList(),val splits:List<ExpenseSplit> = emptyList(),val revisions:List<EntryRevision> = emptyList(),val plans:List<PlanItem> = emptyList(),val planPayments:List<PlanPayment> = emptyList(),val budgetPolicies:List<BudgetPolicy> = emptyList(),val receipts:List<Receipt> = emptyList(),val dedupKeys:List<DedupKey> = emptyList()){
  val activeEntries get()=entries.filter{it.deletedAt==null}
  fun balance(a:Account)=Ledger.balance(a.id,Currency.valueOf(a.currency),activeEntries.map{it.journal()})
 }
 @Dao
 interface MaliDao{
+ @Query("SELECT * FROM dedup_keys ORDER BY id") suspend fun dedupKeys():List<DedupKey>
+ @Insert suspend fun insertDedupKey(key:DedupKey)
+ @Query("DELETE FROM dedup_keys") suspend fun clearDedupKeys()
  @Query("SELECT * FROM receipts") suspend fun receipts():List<Receipt>
  @Insert suspend fun putReceipt(r:Receipt)
  @Query("DELETE FROM receipts WHERE id=:id") suspend fun removeReceipt(id:String)
@@ -84,7 +91,7 @@ interface MaliDao{
  @Query("DELETE FROM budgets") suspend fun clearBudgets()
  @Query("DELETE FROM rules") suspend fun clearRules()
 }
-@Database(entities=[Account::class,Entry::class,Budget::class,IgnoreRule::class,BankSender::class,BankEvent::class,BankTemplate::class,FinanceCategory::class,FxQuote::class,QuickEntry::class,ExpenseSplit::class,EntryRevision::class,PlanItem::class,PlanPayment::class,BudgetPolicy::class,Receipt::class],version=4,exportSchema=true)
+@Database(entities=[Account::class,Entry::class,Budget::class,IgnoreRule::class,BankSender::class,BankEvent::class,BankTemplate::class,FinanceCategory::class,FxQuote::class,QuickEntry::class,ExpenseSplit::class,EntryRevision::class,PlanItem::class,PlanPayment::class,BudgetPolicy::class,Receipt::class,DedupKey::class],version=4,exportSchema=true)
 abstract class MaliDatabase:RoomDatabase(){
  abstract fun dao():MaliDao
  companion object{
@@ -130,6 +137,10 @@ abstract class MaliDatabase:RoomDatabase(){
     db.execSQL("ALTER TABLE bank_events ADD COLUMN channel TEXT NOT NULL DEFAULT 'SMS'")
     db.execSQL("ALTER TABLE bank_events ADD COLUMN deliveryKey TEXT")
     db.execSQL("CREATE UNIQUE INDEX index_bank_events_channel_deliveryKey ON bank_events(channel,deliveryKey)")
+    db.execSQL("ALTER TABLE bank_events ADD COLUMN bodyHmac TEXT")
+    db.execSQL("ALTER TABLE bank_events ADD COLUMN hmacKeyId TEXT")
+    db.execSQL("CREATE INDEX index_bank_events_hmacKeyId_bodyHmac ON bank_events(hmacKeyId,bodyHmac)")
+    db.execSQL("CREATE TABLE dedup_keys (id TEXT NOT NULL PRIMARY KEY, secret TEXT NOT NULL)")
    }
   }
   fun open(context:Context,password:ByteArray,name:String="mali.db"):MaliDatabase{
@@ -140,9 +151,9 @@ abstract class MaliDatabase:RoomDatabase(){
 }
 class JournalRepository(private val db:MaliDatabase){
  private val dao=db.dao()
- private suspend fun read()=Snapshot(dao.accounts(),dao.entries(),dao.budgets(),dao.rules(),dao.senders(),dao.sms(),dao.templates(),dao.categories(),dao.rates(),dao.quick(),dao.splits(),dao.revisions(),dao.plans(),dao.planPayments(),dao.budgetPolicies(),dao.receipts())
+ private suspend fun read()=Snapshot(dao.accounts(),dao.entries(),dao.budgets(),dao.rules(),dao.senders(),dao.sms(),dao.templates(),dao.categories(),dao.rates(),dao.quick(),dao.splits(),dao.revisions(),dao.plans(),dao.planPayments(),dao.budgetPolicies(),dao.receipts(),dao.dedupKeys())
  suspend fun snapshot()=db.withTransaction{read()}
- suspend fun bankSnapshot()=db.withTransaction{Snapshot(accounts=dao.accounts(),entries=dao.entries(),rules=dao.rules(),senders=dao.senders(),sms=dao.sms(),templates=dao.templates())}
+ suspend fun bankSnapshot()=db.withTransaction{Snapshot(accounts=dao.accounts(),entries=dao.entries(),rules=dao.rules(),senders=dao.senders(),sms=dao.sms(),templates=dao.templates(),dedupKeys=dao.dedupKeys())}
  suspend fun addAccount(a:Account,opening:Entry?)=db.withTransaction{
   require(a.id.isNotBlank()&&!a.id.startsWith("@")&&a.name.isNotBlank()&&a.name.length<=100);Currency.valueOf(a.currency)
   val s=read();validateTotals(s.accounts+a,s.entries+listOfNotNull(opening))
@@ -167,23 +178,34 @@ class JournalRepository(private val db:MaliDatabase){
    b.forEach{item->val previous=map[id(item)];require(previous==null||previous==item){"Backup conflict"};map[id(item)]=item}
    return map.values.toList()
   }
-  // Text redaction is monotonic; conflicting financial state still fails atomically.
+  // Text redaction is monotonic; financial changes must agree or explicitly conflict.
+  val combinedEntries=combine(old.entries,s.entries){it.id}
+  val combinedKeys=combine(old.dedupKeys,s.dedupKeys){it.id}
   val events=old.sms.associateBy{it.id}.toMutableMap()
   s.sms.forEach{incoming->
    val previous=events[incoming.id]
    if(previous==null)events[incoming.id]=incoming
    else{
-    require(previous.copy(body=null)==incoming.copy(body=null)){"Backup event conflict"}
+    require(previous.sender==incoming.sender&&previous.received==incoming.received&&previous.channel==incoming.channel){"Backup event identity conflict"}
     require(previous.body==null||incoming.body==null||previous.body==incoming.body){"Backup body conflict"}
-    events[incoming.id]=previous.copy(body=if(previous.body==null||incoming.body==null)null else previous.body)
+    require(previous.deliveryKey==null||incoming.deliveryKey==null||previous.deliveryKey==incoming.deliveryKey){"Backup delivery conflict"}
+    val final=when{
+     previous.status==incoming.status&&previous.entryId==incoming.entryId&&previous.referenceKey==incoming.referenceKey&&previous.reason==incoming.reason->previous
+     previous.status=="REVIEW"&&incoming.status in setOf("POSTED","IGNORED","DUPLICATE")->incoming
+     incoming.status=="REVIEW"&&previous.status in setOf("POSTED","IGNORED","DUPLICATE")->previous
+     else->error("Backup event financial state conflict")
+    }
+    require(final.entryId==null||combinedEntries.any{it.id==final.entryId}){"Backup evidence missing entry"}
+    val digest=if(final.bodyHmac!=null)final else if(previous.bodyHmac!=null)previous else incoming
+    events[incoming.id]=final.copy(body=if(previous.body==null||incoming.body==null)null else final.body,deliveryKey=previous.deliveryKey?:incoming.deliveryKey,bodyHmac=digest.bodyHmac,hmacKeyId=digest.hmacKeyId)
    }
   }
-  replace(Snapshot(combine(old.accounts,s.accounts){it.id},combine(old.entries,s.entries){it.id},combine(old.budgets,s.budgets){it.id},combine(old.rules,s.rules){it.id},combine(old.senders,s.senders){it.id},events.values.toList(),combine(old.templates,s.templates){it.id},combine(old.categories,s.categories){it.id},combine(old.rates,s.rates){it.id},combine(old.quick,s.quick){it.id},combine(old.splits,s.splits){it.id},combine(old.revisions,s.revisions){it.id},combine(old.plans,s.plans){it.id},combine(old.planPayments,s.planPayments){it.id},combine(old.budgetPolicies,s.budgetPolicies){it.id},combine(old.receipts,s.receipts){it.id}))
+  replace(Snapshot(combine(old.accounts,s.accounts){it.id},combinedEntries,combine(old.budgets,s.budgets){it.id},combine(old.rules,s.rules){it.id},combine(old.senders,s.senders){it.id},events.values.toList(),combine(old.templates,s.templates){it.id},combine(old.categories,s.categories){it.id},combine(old.rates,s.rates){it.id},combine(old.quick,s.quick){it.id},combine(old.splits,s.splits){it.id},combine(old.revisions,s.revisions){it.id},combine(old.plans,s.plans){it.id},combine(old.planPayments,s.planPayments){it.id},combine(old.budgetPolicies,s.budgetPolicies){it.id},combine(old.receipts,s.receipts){it.id},combinedKeys))
  }
  suspend fun replace(s:Snapshot)=db.withTransaction{
   validateSnapshot(s)
-  dao.clearEntries();dao.clearAccounts();dao.clearBudgets();dao.clearRules();dao.clearSenders();dao.clearSms();dao.clearTemplates();dao.clearCategories();dao.clearRates();dao.clearQuick();dao.clearSplits();dao.clearRevisions();dao.clearPlanPayments();dao.clearPlans();dao.clearBudgetPolicies();dao.clearReceipts()
-  s.accounts.forEach{dao.insertAccount(it)};s.entries.forEach{dao.insertEntry(it)};s.budgets.forEach{dao.putBudget(it)};s.rules.forEach{dao.putRule(it)};s.senders.forEach{dao.putSender(it)};s.sms.forEach{check(dao.insertSms(it)!=-1L)};s.templates.forEach{dao.putTemplate(it)};s.categories.forEach{dao.putCategory(it)};s.rates.forEach{dao.putRate(it)};s.quick.forEach{dao.putQuick(it)};s.splits.forEach{dao.insertSplit(it)};s.revisions.forEach{dao.insertRevision(it)};s.plans.forEach{dao.putPlan(it)};s.planPayments.forEach{dao.putPlanPayment(it)};s.budgetPolicies.forEach{dao.putBudgetPolicy(it)};s.receipts.forEach{dao.putReceipt(it)}
+  dao.clearEntries();dao.clearAccounts();dao.clearBudgets();dao.clearRules();dao.clearSenders();dao.clearSms();dao.clearTemplates();dao.clearCategories();dao.clearRates();dao.clearQuick();dao.clearSplits();dao.clearRevisions();dao.clearPlanPayments();dao.clearPlans();dao.clearBudgetPolicies();dao.clearReceipts();dao.clearDedupKeys()
+  s.accounts.forEach{dao.insertAccount(it)};s.entries.forEach{dao.insertEntry(it)};s.budgets.forEach{dao.putBudget(it)};s.rules.forEach{dao.putRule(it)};s.senders.forEach{dao.putSender(it)};s.sms.forEach{check(dao.insertSms(it)!=-1L)};s.templates.forEach{dao.putTemplate(it)};s.categories.forEach{dao.putCategory(it)};s.rates.forEach{dao.putRate(it)};s.quick.forEach{dao.putQuick(it)};s.splits.forEach{dao.insertSplit(it)};s.revisions.forEach{dao.insertRevision(it)};s.plans.forEach{dao.putPlan(it)};s.planPayments.forEach{dao.putPlanPayment(it)};s.budgetPolicies.forEach{dao.putBudgetPolicy(it)};s.receipts.forEach{dao.putReceipt(it)};s.dedupKeys.forEach{dao.insertDedupKey(it)}
  }
  companion object{
   fun validateEntry(e:Entry,accounts:List<Account>){
@@ -208,6 +230,8 @@ class JournalRepository(private val db:MaliDatabase){
    require(s.senders.map{it.id}.distinct().size==s.senders.size&&s.sms.map{it.id}.distinct().size==s.sms.size&&s.templates.map{it.id}.distinct().size==s.templates.size)
    s.senders.forEach{require(it.id.length in 1..100&&it.address.length in 1..100&&(it.accountId==null||s.accounts.any{a->a.id==it.accountId}));require(it.channel in setOf("SMS","NOTIFICATION")&&it.approvedAt>=0);if(it.channel=="NOTIFICATION")require(it.packageName?.length in 1..250&&it.signerSha256?.matches(Regex("[a-f0-9]{64}(,[a-f0-9]{64})*"))==true&&it.accountId!=null)}
    s.sms.forEach{require(it.id.matches(Regex("[a-f0-9]{64}"))&&it.sender.length in 1..100&&it.received>=0&&(it.body?.length?:0)<=4096&&it.status in setOf("REVIEW","POSTED","IGNORED","DUPLICATE")&&(it.entryId==null||s.entries.any{e->e.id==it.entryId}))}
+   require(s.dedupKeys.size<=128&&s.dedupKeys.map{it.id}.distinct().size==s.dedupKeys.size&&s.dedupKeys.all{it.id.length in 1..64&&it.secret.matches(Regex("[a-f0-9]{64}"))})
+   require(s.sms.all{(it.bodyHmac==null&&it.hmacKeyId==null)||(it.bodyHmac?.matches(Regex("[a-f0-9]{64}"))==true&&s.dedupKeys.any{k->k.id==it.hmacKeyId})})
    require(s.sms.all{it.channel in setOf("SMS","NOTIFICATION")&&(it.deliveryKey==null||it.deliveryKey.matches(Regex("[a-f0-9]{64}")))})
    require(s.sms.mapNotNull{it.deliveryKey?.let{key->it.channel to key}}.let{it.size==it.distinct().size})
    s.templates.forEach{require(it.id.matches(Regex("[a-f0-9]{64}"))&&it.category.length<=100&&it.sender.length in 1..100)}

@@ -124,7 +124,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    var database:MaliDatabase?=null
    try{
     val d=MaliDatabase.open(getApplication(),raw);database=d
-    val r=JournalRepository(d);inboxKey=inbox.open(raw);Triple(d,r,r.snapshot())
+    val r=JournalRepository(d);BankRepository(d).scrubSensitive(BankParser::sensitive);inboxKey=inbox.open(raw);Triple(d,r,r.snapshot())
    }catch(e:Exception){database?.close();throw e}finally{raw.fill(0)}
   }
   db=opened.first;repo=opened.second;snapshot=opened.third;configured=true;locked=lockAfterWork
