@@ -44,6 +44,7 @@ class BankInbox(private val context:Context,private val namespace:String="bank-i
  private fun encode(b:ByteArray)=android.util.Base64.encodeToString(b,android.util.Base64.NO_WRAP)
  private fun decode(s:String)=android.util.Base64.decode(s,android.util.Base64.NO_WRAP)
  fun open(dbKey:ByteArray):PrivateKey=synchronized(lock){
+  root.mkdirs();queue.mkdirs()
   if(!keyFile.baseFile.exists()){
    check(queue.listFiles().orEmpty().none{it.extension in setOf("sms","env")}){"Inbox key missing"}
    val pair=KeyPairGenerator.getInstance("RSA").apply{initialize(2048)}.generateKeyPair()
@@ -105,5 +106,6 @@ class BankInbox(private val context:Context,private val namespace:String="bank-i
   val raw=try{decrypt(SecretKeySpec(secret,"AES"),bytes.copyOfRange(256,bytes.size),file.name)}finally{secret.fill(0)}
   return try{val j=JSONObject(raw.toString(Charsets.UTF_8));IncomingSms(j.getString("sender"),j.getLong("date"),j.getString("body"),j.optString("channel","SMS"),if(j.isNull("deliveryKey"))null else j.getString("deliveryKey"))}finally{raw.fill(0)}
  }
+ fun wipe(){synchronized(lock){check(root.deleteRecursively()||!root.exists())}}
  fun acknowledge(file:File){synchronized(lock){require(file.parentFile==queue);check(file.delete()||!file.exists())}}
 }

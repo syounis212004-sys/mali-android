@@ -134,7 +134,7 @@ import java.math.BigDecimal
   items(reviews,key={it.id}){e->
    val p=remember(e.body){e.body?.let(BankParser::parse) as? BankResult.Candidate}
    Surface(shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface){Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-    Row{Text(e.sender,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Text(p?.let{vm.amount(it.amount)}?:vm.t("غير مؤكد","Uncertain"))}
+    Row{Text(if(e.channel=="NOTIFICATION")vm.snapshot.senders.firstOrNull{it.address.equals(e.sender,true)}?.packageName?:vm.t("إشعار بنكي","Bank notification") else e.sender,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Text(p?.let{vm.amount(it.amount)}?:vm.t("غير مؤكد","Uncertain"))}
     if(!vm.hidden&&p!=null){Text(if(p.transfer)vm.t("تحويل","Transfer") else if(p.refund)vm.t("استرداد","Refund") else if(p.income)vm.t("دخل","Income") else vm.t("مصروف","Expense"),style=MaterialTheme.typography.labelMedium);if(p.merchant.isNotBlank())Text(p.merchant,style=MaterialTheme.typography.bodySmall)}
     Text(Instant.ofEpochMilli(e.received).atZone(ZoneId.systemDefault()).toLocalDate().toString(),style=MaterialTheme.typography.labelSmall)
     Text(vm.t("السبب: ","Reason: ")+reasonLabel(vm,e.reason),style=MaterialTheme.typography.bodySmall)
@@ -285,8 +285,9 @@ import java.math.BigDecimal
 @Composable private fun RefundReview(vm:MaliViewModel,e:BankEvent,close:()->Unit){
  val p=e.body?.let(BankParser::parse) as? BankResult.Candidate?:return
  val mapped=BankEngine.mapping(vm.snapshot,e.sender,p,e.channel)
- val originals=vm.snapshot.activeEntries.filter{it.kind=="EXPENSE"&&it.currency==p.amount.currency.name&&it.minor>=p.amount.minor&&it.groupId==null&&(mapped?.accountId==null||it.accountId==mapped.accountId)&&vm.snapshot.splits.none{s->s.entryId==it.id}}
- val suggested=p.originalReference?.let{ref->mapped?.accountId?.let{accountId->vm.snapshot.sms.firstOrNull{it.referenceKey==BankParser.referenceId(e.sender,accountId,ref)&&it.status=="POSTED"}?.entryId}}?.takeIf{id->originals.any{it.id==id}}
+ val originals=vm.snapshot.activeEntries.filter{it.kind=="EXPENSE"&&it.currency==p.amount.currency.name&&it.groupId==null&&mapped?.accountId==it.accountId&&vm.snapshot.splits.none{s->s.entryId==it.id}&&
+  java.math.BigInteger.valueOf(it.minor)-vm.snapshot.activeEntries.filter{r->r.kind=="REFUND"&&r.relatedId==it.id}.fold(java.math.BigInteger.ZERO){sum,r->sum+java.math.BigInteger.valueOf(r.minor)}>=java.math.BigInteger.valueOf(p.amount.minor)}
+ val suggested=p.originalReference?.let{ref->mapped?.accountId?.let{accountId->vm.snapshot.sms.firstOrNull{it.referenceKey in setOf(BankParser.referenceId(e.sender,accountId,ref),BankParser.referenceId("ACCOUNT",accountId,ref))&&it.status=="POSTED"}?.entryId}}?.takeIf{id->originals.any{it.id==id}}
  var selected by remember{mutableStateOf(suggested.orEmpty())}
  AlertDialog(onDismissRequest=close,title={Text(vm.t("ربط الاسترداد بالمصروف","Link refund to expense"))},text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
   Text(vm.amount(p.amount),style=MaterialTheme.typography.titleLarge)

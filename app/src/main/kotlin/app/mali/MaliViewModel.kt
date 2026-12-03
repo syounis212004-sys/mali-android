@@ -160,7 +160,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    withContext(Dispatchers.IO){
     BackupReminder.schedule(ctx,0);vault.destroy();BiometricVault(ctx).disable()
     check(ctx.deleteDatabase("mali.db")||!ctx.getDatabasePath("mali.db").exists())
-    check(ctx.noBackupFilesDir.resolve("bank-inbox-v1").deleteRecursively()||!ctx.noBackupFilesDir.resolve("bank-inbox-v1").exists())
+    inbox.wipe()
     java.security.KeyStore.getInstance("AndroidKeyStore").apply{load(null);deleteEntry("mali-sms-allow-bank-inbox-v1")}
     prefs.edit().clear().commit()
    }

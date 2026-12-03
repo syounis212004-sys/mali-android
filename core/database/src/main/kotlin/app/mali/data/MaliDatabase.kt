@@ -142,6 +142,7 @@ class JournalRepository(private val db:MaliDatabase){
  private val dao=db.dao()
  private suspend fun read()=Snapshot(dao.accounts(),dao.entries(),dao.budgets(),dao.rules(),dao.senders(),dao.sms(),dao.templates(),dao.categories(),dao.rates(),dao.quick(),dao.splits(),dao.revisions(),dao.plans(),dao.planPayments(),dao.budgetPolicies(),dao.receipts())
  suspend fun snapshot()=db.withTransaction{read()}
+ suspend fun bankSnapshot()=db.withTransaction{Snapshot(accounts=dao.accounts(),entries=dao.entries(),rules=dao.rules(),senders=dao.senders(),sms=dao.sms(),templates=dao.templates())}
  suspend fun addAccount(a:Account,opening:Entry?)=db.withTransaction{
   require(a.id.isNotBlank()&&!a.id.startsWith("@")&&a.name.isNotBlank()&&a.name.length<=100);Currency.valueOf(a.currency)
   val s=read();validateTotals(s.accounts+a,s.entries+listOfNotNull(opening))
@@ -205,8 +206,10 @@ class JournalRepository(private val db:MaliDatabase){
    s.entries.forEach{validateEntry(it,s.accounts)};s.budgets.forEach(::validateBudget);s.rules.forEach{require(it.id.matches(Regex("[a-f0-9]{64}")))}
    require(s.senders.size<=1000&&s.sms.size<=50000&&s.templates.size<=10000)
    require(s.senders.map{it.id}.distinct().size==s.senders.size&&s.sms.map{it.id}.distinct().size==s.sms.size&&s.templates.map{it.id}.distinct().size==s.templates.size)
-   s.senders.forEach{require(it.id.length in 1..100&&it.address.length in 1..100&&(it.accountId==null||s.accounts.any{a->a.id==it.accountId}))}
+   s.senders.forEach{require(it.id.length in 1..100&&it.address.length in 1..100&&(it.accountId==null||s.accounts.any{a->a.id==it.accountId}));require(it.channel in setOf("SMS","NOTIFICATION")&&it.approvedAt>=0);if(it.channel=="NOTIFICATION")require(it.packageName?.length in 1..250&&it.signerSha256?.matches(Regex("[a-f0-9]{64}(,[a-f0-9]{64})*"))==true&&it.accountId!=null)}
    s.sms.forEach{require(it.id.matches(Regex("[a-f0-9]{64}"))&&it.sender.length in 1..100&&it.received>=0&&(it.body?.length?:0)<=4096&&it.status in setOf("REVIEW","POSTED","IGNORED","DUPLICATE")&&(it.entryId==null||s.entries.any{e->e.id==it.entryId}))}
+   require(s.sms.all{it.channel in setOf("SMS","NOTIFICATION")&&(it.deliveryKey==null||it.deliveryKey.matches(Regex("[a-f0-9]{64}")))})
+   require(s.sms.mapNotNull{it.deliveryKey?.let{key->it.channel to key}}.let{it.size==it.distinct().size})
    s.templates.forEach{require(it.id.matches(Regex("[a-f0-9]{64}"))&&it.category.length<=100&&it.sender.length in 1..100)}
    LedgerExtras.validate(s)
    Planning.validate(s)

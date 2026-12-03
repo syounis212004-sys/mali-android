@@ -24,7 +24,9 @@ class BankRepository(private val db:MaliDatabase){
  suspend fun confirm(id:String,entry:Entry,fee:Entry?,referenceKey:String?,templates:List<BankTemplate>,opening:Entry?=null,reportedBalance:Long?=null,referenceAliases:Set<String> = emptySet()):Boolean=db.withTransaction{
   val e=dao.sms().single{it.id==id};if(e.status!="REVIEW")return@withTransaction false
   if(referenceKey!=null){
-   val old=dao.sms().firstOrNull{it.id!=id&&it.status=="POSTED"&&it.referenceKey==referenceKey||it.id!=id&&it.status=="POSTED"&&it.referenceKey in referenceAliases}
+   val matches=dao.sms().filter{it.id!=id&&it.status=="POSTED"&&(it.referenceKey==referenceKey||it.referenceKey in referenceAliases)}
+   if(matches.size>1){dao.updateSms(e.copy(reason="reference conflict"));return@withTransaction false}
+   val old=matches.singleOrNull()
    if(old!=null){
     val previous=dao.entries().firstOrNull{it.id==old.entryId}
     val oldFee=dao.entries().firstOrNull{it.source==old.id+":fee"}
