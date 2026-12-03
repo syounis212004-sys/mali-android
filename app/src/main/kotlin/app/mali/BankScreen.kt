@@ -241,6 +241,8 @@ import java.math.BigDecimal
  var learn by remember{mutableStateOf(false)}
  var reveal by remember{mutableStateOf(false)}
  var opening by remember{mutableStateOf(false)}
+ var feeMode by remember{mutableStateOf<FeeMode?>(null)}
+ var rememberFee by remember{mutableStateOf(true)}
  val a=vm.snapshot.accounts.firstOrNull{it.id==account}?:return
  val validAmount=runCatching{Money.parse(amount,Currency.valueOf(a.currency)).minor>0}.getOrDefault(false)
  AlertDialog(onDismissRequest=close,title={Text(vm.t("مراجعة الحركة","Review transaction"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -261,10 +263,14 @@ import java.math.BigDecimal
    Text(vm.t("لا يعدّل مالي الرصيد تلقائيًا؛ قد يختلف بسبب التاريخ أو الحجز.","Mali never overwrites the balance; date and pending holds can differ."),style=MaterialTheme.typography.bodySmall)
   }
   if(parsed?.balance!=null&&parsed.fee==null&&vm.snapshot.entries.none{it.accountId==a.id||it.otherId==a.id})Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("اقتراح رصيد افتتاحي من رصيد الرسالة (أؤكد صحته)","Infer opening balance from SMS (I confirm it)"),modifier=Modifier.weight(1f));Checkbox(opening,{opening=it})}
-  parsed?.fee?.let{Text(vm.t("عمولة منفصلة عند تأكيد المبلغ: ","Separate fee when amount confirmed: ")+it.format())}
+  parsed?.fee?.let{fee->
+   Text(vm.t("العمولة: ","Fee: ")+fee.format())
+   FeeModePicker(vm,feeMode,{feeMode=it})
+   Row(verticalAlignment=Alignment.CenterVertically){Checkbox(rememberFee,{rememberFee=it});Text(vm.t("تذكّر لهذا الحساب ونوع العملية","Remember for this account and transaction kind"))}
+  }
   Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("تعلم التصنيف","Learn category"),modifier=Modifier.weight(1f));Checkbox(learn,{learn=it},enabled=parsed!=null)}
   TextButton(onClick={vm.ignoreBank(e,true);close()}){Text(vm.t("تجاهل وتعلّم النمط","Ignore and learn pattern"))}
- }},confirmButton={TextButton(onClick={vm.confirmBank(e,a,amount,income,title,category,learn,opening,onSaved=close)},enabled=!vm.hidden&&validAmount&&title.isNotBlank()&&!vm.busy&&(parsed==null||a.currency==parsed.amount.currency.name)){Text(vm.t("تأكيد الحركة","Confirm transaction"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
+ }},confirmButton={TextButton(onClick={vm.confirmBank(e,a,amount,income,title,category,learn,opening,feeMode,rememberFee,onSaved=close)},enabled=!vm.hidden&&validAmount&&title.isNotBlank()&&!vm.busy&&(parsed==null||a.currency==parsed.amount.currency.name)&&(parsed?.fee==null||feeMode!=null&&income==parsed.income&&runCatching{Money.parse(amount,Currency.valueOf(a.currency))==parsed.amount&&FeeSemantics.principal(parsed.amount.minor,checkNotNull(parsed.fee).minor,income,checkNotNull(feeMode))>0}.getOrDefault(false))){Text(vm.t("تأكيد الحركة","Confirm transaction"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
 }
 
 @Composable private fun CreateBankAccountDialog(vm:MaliViewModel,e:BankEvent,close:()->Unit){
@@ -278,6 +284,11 @@ import java.math.BigDecimal
   Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){FilterChip(type=="BANK",{type="BANK"},{Text(vm.t("بنك","Bank"))});FilterChip(type=="WALLET",{type="WALLET"},{Text(vm.t("محفظة","Wallet"))})}
  }},confirmButton={TextButton(onClick={vm.createBankAccount(e,name,type);close()},enabled=name.isNotBlank()&&!vm.busy){Text(vm.t("إنشاء وربط","Create & link"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
 }
+@Composable private fun FeeModePicker(vm:MaliViewModel,mode:FeeMode?,choose:(FeeMode)->Unit){
+ Text(vm.t("كيف احتُسبت العمولة في المبلغ؟","How is the fee reflected in the amount?"))
+ Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable{choose(FeeMode.SEPARATE)},verticalAlignment=Alignment.CenterVertically){RadioButton(mode==FeeMode.SEPARATE,onClick=null);Text(vm.t("المبلغ الأصلي والعمولة منفصلة","Principal plus separate fee"))}
+ Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable{choose(FeeMode.INCLUDED)},verticalAlignment=Alignment.CenterVertically){RadioButton(mode==FeeMode.INCLUDED,onClick=null);Text(vm.t("المبلغ المعروض يشمل أثر العمولة","Displayed amount includes fee effect"))}
+}
 @Composable private fun TransferReview(vm:MaliViewModel,e:BankEvent,close:()->Unit){
  val parsed=e.body?.let(BankParser::parse) as? BankResult.Candidate?:return
  val pair=remember(vm.snapshot,e.id){BankEngine.pair(vm.snapshot,e)}
@@ -285,6 +296,9 @@ import java.math.BigDecimal
  val accounts=vm.snapshot.accounts.filter{it.currency==parsed.amount.currency.name}
  var learn by remember{mutableStateOf(false)}
  var external by remember{mutableStateOf(false)}
+ var debitMode by remember{mutableStateOf<FeeMode?>(null)}
+ var creditMode by remember{mutableStateOf<FeeMode?>(null)}
+ var externalMode by remember{mutableStateOf<FeeMode?>(null)}
  var accountId by remember{mutableStateOf(mapped?.accountId?:accounts.singleOrNull()?.id.orEmpty())}
  var category by remember{mutableStateOf("")}
  var opening by remember{mutableStateOf(false)}
@@ -301,6 +315,7 @@ import java.math.BigDecimal
    Text(vm.t("لا توجد رسالة مقابلة مؤكدة. إن كان هذا تحويلًا لشخص آخر أو منه، يمكنك تسجيله كدخل أو مصروف. إن كان بين حساباتك، اتركه للمطابقة.","No confirmed matching message. If this transfer is to or from someone else, record it as income or expense. If it is between your own accounts, leave it for matching."))
    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Checkbox(external,{external=it});Text(vm.t(if(parsed.income)"أؤكد أن التحويل من طرف خارجي ويعد دخلًا" else "أؤكد أن التحويل لطرف خارجي ويعد مصروفًا",if(parsed.income)"I confirm external income" else "I confirm external expense"))}
    if(external&&!vm.hidden){
+    if(parsed.fee!=null)FeeModePicker(vm,externalMode,{externalMode=it})
     Text(vm.t("الحساب","Account"))
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){accounts.forEach{x->FilterChip(accountId==x.id,{accountId=x.id;opening=false},{Text(x.name)})}}
     if(accounts.isEmpty())Text(vm.t("أضف حسابًا بالعملة نفسها أولًا.","Add an account in the same currency first."))
@@ -310,11 +325,12 @@ import java.math.BigDecimal
   }else{
    Text(pair.debit.account.name+" → "+pair.credit.account.name)
    Text(vm.t("الخصم: ","Debit: ")+vm.amount(pair.debit.parsed.amount));Text(vm.t("الإيداع: ","Credit: ")+vm.amount(pair.credit.parsed.amount))
-   pair.debit.parsed.fee?.let{Text(vm.t("العمولة: ","Fee: ")+vm.amount(it))}
+   pair.debit.parsed.fee?.let{Text(vm.t("عمولة الخصم: ","Debit fee: ")+vm.amount(it));FeeModePicker(vm,debitMode,{debitMode=it})}
+   pair.credit.parsed.fee?.let{Text(vm.t("عمولة الإيداع: ","Credit fee: ")+vm.amount(it));FeeModePicker(vm,creditMode,{creditMode=it})}
    Text(vm.t("تطابق المرجع والاتجاه والحسابان. التحويل لا يضاف إلى إجمالي الدخل أو المصروف.","Reference, direction and accounts match. Transfer is excluded from income and expenses."))
    Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("اعتماد القالب للمطابقة المستقبلية","Approve templates for future matching"),modifier=Modifier.weight(1f));Checkbox(learn,{learn=it})}
   }
- }},confirmButton={TextButton(onClick={if(pair!=null)vm.confirmBankPair(pair,learn)else a?.let{vm.confirmExternalTransfer(e,it,category,opening&&canOpen)};close()},enabled=(pair!=null||external&&a!=null)&&!vm.hidden&&!vm.busy){Text(vm.t("تأكيد التحويل","Confirm transfer"))}},dismissButton={TextButton(onClick=close){Text(vm.t("لاحقًا","Later"))}})
+ }},confirmButton={TextButton(onClick={if(pair!=null)vm.confirmBankPair(pair,learn,debitMode,creditMode,close)else a?.let{vm.confirmExternalTransfer(e,it,category,opening&&canOpen,externalMode,close)}},enabled=(pair!=null&&(pair.debit.parsed.fee==null||debitMode!=null)&&(pair.credit.parsed.fee==null||creditMode!=null)||pair==null&&external&&a!=null&&(parsed.fee==null||externalMode!=null))&&!vm.hidden&&!vm.busy){Text(vm.t("تأكيد التحويل","Confirm transfer"))}},dismissButton={TextButton(onClick=close){Text(vm.t("لاحقًا","Later"))}})
 }
 @Composable private fun RefundReview(vm:MaliViewModel,e:BankEvent,close:()->Unit){
  val p=e.body?.let(BankParser::parse) as? BankResult.Candidate?:return
@@ -323,12 +339,14 @@ import java.math.BigDecimal
   java.math.BigInteger.valueOf(it.minor)-vm.snapshot.activeEntries.filter{r->r.kind=="REFUND"&&r.relatedId==it.id}.fold(java.math.BigInteger.ZERO){sum,r->sum+java.math.BigInteger.valueOf(r.minor)}>=java.math.BigInteger.valueOf(p.amount.minor)}
  val suggested=p.originalReference?.let{ref->mapped?.accountId?.let{accountId->vm.snapshot.sms.firstOrNull{it.referenceKey in setOf(BankParser.referenceId(e.sender,accountId,ref),BankParser.referenceId("ACCOUNT",accountId,ref))&&it.status=="POSTED"}?.entryId}}?.takeIf{id->originals.any{it.id==id}}
  var selected by remember{mutableStateOf(suggested.orEmpty())}
+ var search by remember{mutableStateOf("")}
  AlertDialog(onDismissRequest=close,title={Text(vm.t("ربط الاسترداد بالمصروف","Link refund to expense"))},text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
   Text(vm.amount(p.amount),style=MaterialTheme.typography.titleLarge)
   Text(vm.t("اختر المصروف الأصلي. سيخفض الاسترداد صافي المصروف، وليس الدخل.","Choose the original expense. Refund reduces net expense, not income."))
   if(originals.isEmpty())Text(vm.t("لا يوجد مصروف مطابق قابل للاسترداد.","No eligible original expense."))
-  originals.take(100).forEach{o->Row(Modifier.fillMaxWidth().clickable{selected=o.id},verticalAlignment=Alignment.CenterVertically){RadioButton(selected==o.id,{selected=o.id});Column(Modifier.weight(1f)){Text(o.title);Text(vm.amount(Money(Currency.valueOf(o.currency),o.minor)),style=MaterialTheme.typography.bodySmall)}}}
- }},confirmButton={TextButton(onClick={originals.firstOrNull{it.id==selected}?.let{vm.confirmBankRefund(e,it)};close()},enabled=selected.isNotBlank()&&!vm.hidden&&!vm.busy){Text(vm.t("تأكيد الاسترداد","Confirm refund"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
+  OutlinedTextField(search,{search=it.take(100)},label={Text(vm.t("بحث عن المصروف","Find original expense"))},singleLine=true,modifier=Modifier.fillMaxWidth())
+  originals.filter{search.isBlank()||it.title.contains(search,true)||it.category.contains(search,true)||java.time.Instant.ofEpochMilli(it.date).atZone(ZoneId.systemDefault()).toLocalDate().toString().contains(search)}.forEach{o->Row(Modifier.fillMaxWidth().clickable{selected=o.id},verticalAlignment=Alignment.CenterVertically){RadioButton(selected==o.id,onClick=null);Column(Modifier.weight(1f)){Text(o.title);Text(Instant.ofEpochMilli(o.date).atZone(ZoneId.systemDefault()).toLocalDate().toString(),style=MaterialTheme.typography.bodySmall);val used=vm.snapshot.activeEntries.filter{it.kind=="REFUND"&&it.relatedId==o.id}.sumOf{it.minor};Text(vm.t("المتبقي: ","Remaining: ")+vm.amount(Money(Currency.valueOf(o.currency),o.minor-used)),style=MaterialTheme.typography.bodySmall)}}}
+ }},confirmButton={TextButton(onClick={originals.firstOrNull{it.id==selected}?.let{vm.confirmBankRefund(e,it,close)}},enabled=selected.isNotBlank()&&!vm.hidden&&!vm.busy){Text(vm.t("تأكيد الاسترداد","Confirm refund"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
 }
 
 private fun chooseSmsDate(ctx:android.content.Context,current:String,onSelected:(String)->Unit){

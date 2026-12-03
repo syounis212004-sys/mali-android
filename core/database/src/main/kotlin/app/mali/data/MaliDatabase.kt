@@ -144,6 +144,7 @@ abstract class MaliDatabase:RoomDatabase(){
     db.execSQL("ALTER TABLE bank_events ADD COLUMN patternKey TEXT")
     db.execSQL("ALTER TABLE bank_events ADD COLUMN merchantKey TEXT")
     db.execSQL("ALTER TABLE bank_templates ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0")
+    db.execSQL("ALTER TABLE bank_templates ADD COLUMN feeMode TEXT")
     db.execSQL("CREATE TABLE dedup_keys (id TEXT NOT NULL PRIMARY KEY, secret TEXT NOT NULL)")
    }
   }

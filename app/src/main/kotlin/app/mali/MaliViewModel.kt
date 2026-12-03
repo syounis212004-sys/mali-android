@@ -265,20 +265,20 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    refresh();syncInboxConfig()
   }
  }
- fun confirmBankPair(pair:BankPair,learn:Boolean){if(!locked)perform{
-  val ok=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirmPair(pair,learn)}
-  refresh();message=if(ok)t("تم تسجيل التحويل الداخلي مرة واحدة","Internal transfer recorded once")else t("التحويل يحتاج مراجعة إضافية","Transfer needs further review")
+ fun confirmBankPair(pair:BankPair,learn:Boolean,debitMode:FeeMode?=null,creditMode:FeeMode?=null,onSaved:()->Unit={}){if(!locked)perform{
+  val ok=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirmPair(pair,learn,debitMode,creditMode)}
+  refresh();message=if(ok)t("تم تسجيل التحويل الداخلي مرة واحدة","Internal transfer recorded once")else t("التحويل يحتاج مراجعة إضافية","Transfer needs further review");if(ok)onSaved()
  }}
- fun confirmExternalTransfer(e:BankEvent,account:Account,category:String,opening:Boolean){if(!locked)perform{
+ fun confirmExternalTransfer(e:BankEvent,account:Account,category:String,opening:Boolean,feeMode:FeeMode?=null,onSaved:()->Unit={}){if(!locked)perform{
   val p=e.body?.let(BankParser::parse) as? BankResult.Candidate?:error("Missing transfer")
   require(p.transfer&&!p.refund)
-  val posted=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirm(e,account,p.amount,p.income,p.merchant.ifBlank{t("تحويل خارجي","External transfer")},category,false,opening,true)}
-  refresh();message=if(posted)t("تم تسجيل التحويل الخارجي","External transfer recorded")else t("تكرار أو تعارض — لم تسجل حركة","Duplicate or conflict — not posted")
+  val posted=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirm(e,account,p.amount,p.income,p.merchant.ifBlank{t("تحويل خارجي","External transfer")},category,false,opening,true,feeMode=feeMode)}
+  refresh();message=if(posted)t("تم تسجيل التحويل الخارجي","External transfer recorded")else t("تكرار أو تعارض — لم تسجل حركة","Duplicate or conflict — not posted");if(posted)onSaved()
  }}
- fun confirmBankRefund(e:BankEvent,original:Entry){if(!locked)perform{
+ fun confirmBankRefund(e:BankEvent,original:Entry,onSaved:()->Unit={}){if(!locked)perform{
   val parsed=e.body?.let(BankParser::parse) as? BankResult.Candidate?:error("Missing refund")
   val ok=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirmRefund(e,original,parsed.amount)}
-  refresh();message=if(ok)t("تم ربط الاسترداد بالمصروف","Refund linked to original expense")else t("الاسترداد يحتاج مراجعة","Refund needs review")
+  refresh();message=if(ok)t("تم ربط الاسترداد بالمصروف","Refund linked to original expense")else t("الاسترداد يحتاج مراجعة","Refund needs review");if(ok)onSaved()
  }}
  fun removeSender(s:BankSender){if(!locked)perform{withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).removeSender(s.id)};refresh();syncInboxConfig()}}
  fun previewImport(date:String,endDate:String){
@@ -368,11 +368,11 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  }
  fun syncSms(){if(locked||!smsEnabled&&snapshot.senders.none{it.enabled&&it.channel=="NOTIFICATION"})return;if(busy){pendingInboxDrain=true;return};perform{drainInboxInternal()}}
  fun processCapturedSms(){if(!locked&&!busy)perform{drainInboxInternal(true)}}
- fun confirmBank(e:BankEvent,account:Account,amount:String,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false,onSaved:()->Unit={}){
+ fun confirmBank(e:BankEvent,account:Account,amount:String,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false,feeMode:FeeMode?=null,rememberFee:Boolean=false,onSaved:()->Unit={}){
   if(locked)return
   perform{
    val value=Money.parse(amount,Currency.valueOf(account.currency))
-   val posted=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirm(e,account,value,income,title,category,learn,opening)}
+   val posted=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirm(e,account,value,income,title,category,learn,opening,feeMode=feeMode,rememberFee=rememberFee)}
    refresh();message=if(posted)t("تم تسجيل الحركة","Transaction posted")else t("مرجع مكرر أو متعارض — لم تسجل حركة","Duplicate or conflicting reference — no transaction posted")
    if(posted||snapshot.sms.none{it.id==e.id&&it.status=="REVIEW"})onSaved()
   }
