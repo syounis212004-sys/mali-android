@@ -55,7 +55,6 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   if(parsed==BankResult.Ignored)return
   val link=(parsed as? BankResult.Candidate)?.let{mapping(snap,sender,it)}
   val a=snap.accounts.singleOrNull{it.id==link?.accountId}
-  val template=snap.templates.singleOrNull{it.id==templateKey&&it.sender==sender}
   val possibleDuplicate=snap.sms.any{old->
    old.sender==sender&&old.body?.let(BankParser::normalize)==BankParser.normalize(s.body)&&
     (kotlin.math.abs(old.received-s.date)<=120000L||!allowAuto||
@@ -71,7 +70,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
     parsed.refund->"refund"
     parsed.fee!=null->"fee review"
     parsed.reference==null->"reference missing"
-    else->"confirm template"
+    else->"ready"
    }
    else->"review"
   }
@@ -83,8 +82,8 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
    if(pair!=null&&pair.debit.account.currency==pair.credit.account.currency&&listOf(pair.debit,pair.credit).all{m->m.sender.auto&&m.event.reason!="possible duplicate"&&m.event.body?.let{b->updated.templates.any{it.id==BankParser.template(m.event.sender,b)&&it.auto}}==true}){
     confirmPair(pair,false)
    }
-  }else if(allowAuto&&parsed is BankResult.Candidate&&a!=null&&link?.auto==true&&template?.auto==true&&reason=="confirm template"&&parsed.balance==null&&!parsed.refund){
-   confirm(event,a,parsed.amount,parsed.income,parsed.merchant.ifBlank{"Bank transaction"},template.category,false)
+  }else if(allowAuto&&parsed is BankResult.Candidate&&a!=null&&AutoDecisionPolicy.canPostReferenceBacked(parsed,link?.auto==true,possibleDuplicate)){
+   confirm(event,a,parsed.amount,parsed.income,parsed.merchant.ifBlank{"Bank transaction"},suggestedCategory(snap,event,parsed),false)
   }
  }
  suspend fun confirm(e:BankEvent,a:Account,amount:Money,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false,externalTransfer:Boolean=false):Boolean{
@@ -129,6 +128,6 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   val p=e.body?.let(BankParser::parse) as? BankResult.Candidate?:return false
   require(p.refund&&p.amount==amount&&original.currency==amount.currency.name&&mapping(repo.snapshot(),e.sender,p)?.accountId==original.accountId)
   val ref=p.reference?.let{BankParser.referenceId(e.sender,original.accountId,"refund:"+it)}
-  return bank.confirmRefund(e.id,original.id,amount.minor,"Bank refund",ref,p.balance?.minor)
+  return bank.confirmRefund(e.id,original.id,amount.minor,"Bank refund",ref,p.balance?.minor,original.accountId,amount.currency.name)
  }
 }

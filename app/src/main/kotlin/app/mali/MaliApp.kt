@@ -293,7 +293,7 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
 }
 @Composable private fun EntryDialog(vm:MaliViewModel,initialKind:String,close:()->Unit){
  val accounts=vm.snapshot.accounts;if(accounts.isEmpty()){LaunchedEffect(Unit){close()};return}
- var accountId by remember{mutableStateOf(accounts.first().id)};val a=accounts.first{it.id==accountId}
+ var accountId by remember{mutableStateOf(accounts.first().id)};val a=accounts.firstOrNull{it.id==accountId}?:return
  var kind by remember{mutableStateOf(initialKind)};var otherId by remember{mutableStateOf("")}
  var value by remember{mutableStateOf("")};var title by remember{mutableStateOf("")};var category by remember{mutableStateOf("")}
  AlertDialog(onDismissRequest=close,title={Text(vm.t("حركة مالية","Transaction"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){

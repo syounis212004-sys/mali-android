@@ -25,7 +25,7 @@ class BankRepository(private val db:MaliDatabase){
    if(old!=null){
     val previous=dao.entries().firstOrNull{it.id==old.entryId}
     val oldFee=dao.entries().firstOrNull{it.source==old.id+":fee"}
-    val same=previous!=null&&previous.kind==entry.kind&&previous.minor==entry.minor&&previous.currency==entry.currency&&previous.accountId==entry.accountId&&oldFee?.minor==fee?.minor
+    val same=previous!=null&&previous.deletedAt==null&&previous.kind==entry.kind&&previous.minor==entry.minor&&previous.currency==entry.currency&&previous.accountId==entry.accountId&&oldFee?.minor==fee?.minor
     dao.updateSms(if(same)e.copy(status="DUPLICATE",reason="reference",body=null)else e.copy(reason="reference conflict"))
     return@withTransaction false
    }
@@ -51,11 +51,11 @@ class BankRepository(private val db:MaliDatabase){
   templates.forEach{dao.putTemplate(it)}
   true
  }
- suspend fun confirmRefund(eventId:String,originalId:String,amount:Long,title:String,referenceKey:String?,reportedBalance:Long?=null):Boolean=db.withTransaction{
+ suspend fun confirmRefund(eventId:String,originalId:String,amount:Long,title:String,referenceKey:String?,reportedBalance:Long?=null,expectedAccountId:String,expectedCurrency:String):Boolean=db.withTransaction{
   val events=dao.sms();val event=events.single{it.id==eventId};if(event.status!="REVIEW")return@withTransaction false
   if(referenceKey!=null&&events.any{it.status=="POSTED"&&it.referenceKey==referenceKey})return@withTransaction false
   val s=ledger.snapshot();val original=s.activeEntries.single{it.id==originalId}
-  require(original.kind=="EXPENSE"&&original.groupId==null&&amount>0&&s.splits.none{it.entryId==original.id})
+  require(original.accountId==expectedAccountId&&original.currency==expectedCurrency&&original.kind=="EXPENSE"&&original.groupId==null&&amount>0&&s.splits.none{it.entryId==original.id})
   val previous=s.activeEntries.filter{it.kind=="REFUND"&&it.relatedId==original.id}.fold(java.math.BigInteger.ZERO){sum,x->sum+java.math.BigInteger.valueOf(x.minor)}
   require(previous+java.math.BigInteger.valueOf(amount)<=java.math.BigInteger.valueOf(original.minor))
   val entry=Entry(java.util.UUID.randomUUID().toString(),original.accountId,null,"REFUND",original.currency,amount,title.take(150),original.category,event.received,event.id,relatedId=original.id)

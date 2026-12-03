@@ -51,6 +51,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  private var db:MaliDatabase?=null
  private var repo:JournalRepository?=null
  private var lockAfterWork=false
+ private var pendingInboxDrain=false
  var configured by mutableStateOf(vault.configured());private set
  var locked by mutableStateOf(true);private set
  var busy by mutableStateOf(false);private set
@@ -102,7 +103,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   busy=true;message=""
   viewModelScope.launch{
    try{block()}catch(e:CancellationException){throw e}catch(_:Exception){message=t("تعذر إكمال العملية. تحقق من البيانات أو كلمة المرور.","Operation failed. Check input or password.")}
-   finally{busy=false;if(lockAfterWork){lockAfterWork=false;lock()}}
+   finally{busy=false;if(lockAfterWork){lockAfterWork=false;lock()}else if(pendingInboxDrain&&!locked){pendingInboxDrain=false;syncSms()}}
   }
  }
  fun unlock(pin:String,confirm:String=""){
@@ -122,7 +123,8 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
     val r=JournalRepository(d);inboxKey=inbox.open(raw);Triple(d,r,r.snapshot())
    }catch(e:Exception){database?.close();throw e}finally{raw.fill(0)}
   }
-  db=opened.first;repo=opened.second;snapshot=opened.third;configured=true;locked=false
+  db=opened.first;repo=opened.second;snapshot=opened.third;configured=true;locked=lockAfterWork
+  if(lockAfterWork)return
   syncInboxConfig();drainInboxInternal()
   withContext(Dispatchers.IO){LedgerExtras(checkNotNull(db)).purgeExpired(System.currentTimeMillis()-trashDays.toLong()*86400000L)};refresh()
  }
@@ -167,7 +169,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  }
 
  fun lock(){
-  if(busy){lockAfterWork=true;return}
+  if(busy){locked=true;lockAfterWork=true;return}
   locked=true;resetOnlineUpdate();dismissUpdate();recoveryToken=null;snapshot=Snapshot();labHistory=emptyList();labResult=null;labKeys.clear();labIgnoredRules.clear();labBody="";labSender="";restorePreview=null;restoreSettings=null;message=""
   inboxKey=null;availableSenders=emptyList();importPreview=null;smsIssue="";importResult="";importProgress=null;db?.close();db=null;repo=null;configured=vault.configured()
  }
@@ -288,7 +290,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   }
   refresh();if(snapshot.sms.count{it.status=="REVIEW"}>previousReviews)BankNotices.review(getApplication());if(failures>0)message=t("بعض الرسائل ما زالت محفوظة لإعادة المحاولة","Some encrypted messages remain for retry")
  }
- fun syncSms(){if(!locked&&!busy&&smsEnabled)perform{drainInboxInternal()}}
+ fun syncSms(){if(locked||!smsEnabled)return;if(busy){pendingInboxDrain=true;return};perform{drainInboxInternal()}}
  fun processCapturedSms(){if(!locked&&!busy)perform{drainInboxInternal(true)}}
  fun confirmBank(e:BankEvent,account:Account,amount:String,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false){
   if(locked)return

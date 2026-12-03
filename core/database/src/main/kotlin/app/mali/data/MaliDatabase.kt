@@ -154,7 +154,18 @@ class JournalRepository(private val db:MaliDatabase){
    b.forEach{item->val previous=map[id(item)];require(previous==null||previous==item){"Backup conflict"};map[id(item)]=item}
    return map.values.toList()
   }
-  replace(Snapshot(combine(old.accounts,s.accounts){it.id},combine(old.entries,s.entries){it.id},combine(old.budgets,s.budgets){it.id},combine(old.rules,s.rules){it.id},combine(old.senders,s.senders){it.id},combine(old.sms,s.sms){it.id},combine(old.templates,s.templates){it.id},combine(old.categories,s.categories){it.id},combine(old.rates,s.rates){it.id},combine(old.quick,s.quick){it.id},combine(old.splits,s.splits){it.id},combine(old.revisions,s.revisions){it.id},combine(old.plans,s.plans){it.id},combine(old.planPayments,s.planPayments){it.id},combine(old.budgetPolicies,s.budgetPolicies){it.id},combine(old.receipts,s.receipts){it.id}))
+  // Text redaction is monotonic; conflicting financial state still fails atomically.
+  val events=old.sms.associateBy{it.id}.toMutableMap()
+  s.sms.forEach{incoming->
+   val previous=events[incoming.id]
+   if(previous==null)events[incoming.id]=incoming
+   else{
+    require(previous.copy(body=null)==incoming.copy(body=null)){"Backup event conflict"}
+    require(previous.body==null||incoming.body==null||previous.body==incoming.body){"Backup body conflict"}
+    events[incoming.id]=previous.copy(body=if(previous.body==null||incoming.body==null)null else previous.body)
+   }
+  }
+  replace(Snapshot(combine(old.accounts,s.accounts){it.id},combine(old.entries,s.entries){it.id},combine(old.budgets,s.budgets){it.id},combine(old.rules,s.rules){it.id},combine(old.senders,s.senders){it.id},events.values.toList(),combine(old.templates,s.templates){it.id},combine(old.categories,s.categories){it.id},combine(old.rates,s.rates){it.id},combine(old.quick,s.quick){it.id},combine(old.splits,s.splits){it.id},combine(old.revisions,s.revisions){it.id},combine(old.plans,s.plans){it.id},combine(old.planPayments,s.planPayments){it.id},combine(old.budgetPolicies,s.budgetPolicies){it.id},combine(old.receipts,s.receipts){it.id}))
  }
  suspend fun replace(s:Snapshot)=db.withTransaction{
   validateSnapshot(s)

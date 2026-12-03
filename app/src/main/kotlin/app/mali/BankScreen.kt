@@ -94,7 +94,7 @@ import java.math.BigDecimal
   items(vm.snapshot.senders,key={it.id}){s->
    Surface(shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surface){Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically){
     Icon(Icons.Default.AccountBalance,null);Spacer(Modifier.width(12.dp))
-    Column(Modifier.weight(1f)){Text(s.address,fontWeight=FontWeight.SemiBold);Text(vm.snapshot.accounts.firstOrNull{it.id==s.accountId}?.name?:vm.t("حساب غير مربوط","No linked account"),style=MaterialTheme.typography.bodySmall);Text(if(s.auto)vm.t("تسجيل مشروط بالقالب المعتمد","Approved templates only")else vm.t("مراجعة يدوية","Manual review"),style=MaterialTheme.typography.labelSmall)}
+    Column(Modifier.weight(1f)){Text(s.address,fontWeight=FontWeight.SemiBold);Text(vm.snapshot.accounts.firstOrNull{it.id==s.accountId}?.name?:vm.t("حساب غير مربوط","No linked account"),style=MaterialTheme.typography.bodySmall);Text(if(s.auto)vm.t("تسجيل تلقائي للعمليات الواضحة","Auto-post clear transactions")else vm.t("مراجعة يدوية","Manual review"),style=MaterialTheme.typography.labelSmall)}
     IconButton(onClick={senderEditor=s;adding=true}){Icon(Icons.Default.Edit,vm.t("تعديل","Edit"))}
     IconButton(onClick={vm.removeSender(s)},enabled=!vm.busy){Icon(Icons.Default.Delete,vm.t("إزالة","Remove"))}
    }}
@@ -177,7 +177,7 @@ import java.math.BigDecimal
  "account suffix"->vm.t("رقم الحساب غير مطابق","Account suffix mismatch")
  "fee review"->vm.t("مراجعة العمولة","Review fee")
  "reference missing"->vm.t("لا مرجع مؤكد","Reference missing")
- "confirm template"->vm.t("تأكيد القالب","Confirm template")
+ "confirm template","ready"->vm.t("حركة تنتظر التسجيل","Transaction awaits posting")
  "transfer pair"->vm.t("تحويل ينتظر المطابقة","Transfer awaits matching")
  "refund"->vm.t("استرداد يحتاج ربطًا بالمصروف","Refund needs original expense")
  "possible duplicate"->vm.t("تكرار محتمل","Possible duplicate")
@@ -192,7 +192,7 @@ import java.math.BigDecimal
   Text(vm.t("الحساب المرتبط (اختياري)","Linked account (optional)"))
   Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){FilterChip(account.isBlank(),{account=""},{Text(vm.t("لاحقًا","Later"))});vm.snapshot.accounts.forEach{a->FilterChip(account==a.id,{account=a.id},{Text(a.name+" "+a.currency)})}}
   OutlinedTextField(suffix,{suffix=it.filter(Char::isDigit).take(4)},label={Text(vm.t("آخر 4 أرقام (اختياري)","Last 4 digits (optional)"))},enabled=!existing,singleLine=true)
-  Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("تسجيل القوالب المعتمدة فقط","Auto-post explicitly approved templates only"),modifier=Modifier.weight(1f));Switch(auto,{auto=it},modifier=Modifier.testTag("senderAuto"))}
+  Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("تسجيل العمليات الواضحة تلقائيًا","Auto-post clear transactions"),modifier=Modifier.weight(1f));Switch(auto,{auto=it},modifier=Modifier.testTag("senderAuto"))}
  }},confirmButton={TextButton(onClick={vm.saveSender(address,account.ifBlank{null},suffix,auto);close()},enabled=address.isNotBlank()&&(suffix.isBlank()||suffix.length==4)&&!vm.busy){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
 }
 @Composable private fun ReviewDialog(vm:MaliViewModel,e:BankEvent,createAccount:()->Unit,close:()->Unit){
@@ -227,7 +227,7 @@ import java.math.BigDecimal
   }
   if(parsed?.balance!=null&&parsed.fee==null&&vm.snapshot.entries.none{it.accountId==a.id||it.otherId==a.id})Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("اقتراح رصيد افتتاحي من رصيد الرسالة (أؤكد صحته)","Infer opening balance from SMS (I confirm it)"),modifier=Modifier.weight(1f));Checkbox(opening,{opening=it})}
   parsed?.fee?.let{Text(vm.t("عمولة منفصلة عند تأكيد المبلغ: ","Separate fee when amount confirmed: ")+it.format())}
-  Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("تعلم التصنيف واعتماد هذا القالب","Learn category and approve this template"),modifier=Modifier.weight(1f));Checkbox(learn,{learn=it},enabled=parsed!=null)}
+  Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("تعلم التصنيف","Learn category"),modifier=Modifier.weight(1f));Checkbox(learn,{learn=it},enabled=parsed!=null)}
   TextButton(onClick={vm.ignoreBank(e,true);close()}){Text(vm.t("تجاهل وتعلّم النمط","Ignore and learn pattern"))}
  }},confirmButton={TextButton(onClick={vm.confirmBank(e,a,amount,income,title,category,learn,opening);close()},enabled=!vm.hidden&&validAmount&&title.isNotBlank()&&!vm.busy&&(parsed==null||a.currency==parsed.amount.currency.name)){Text(vm.t("تأكيد الحركة","Confirm transaction"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
 }

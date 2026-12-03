@@ -14,7 +14,7 @@ object SmsImport{
  fun senders(context:Context):List<String>{
   requireRead(context)
   val result=linkedMapOf<String,String>()
-  val cursor=checkNotNull(context.contentResolver.query(inbox,arrayOf("address"),null,null,null)){"SMS provider unavailable"}
+  val cursor=checkNotNull(try{context.contentResolver.query(inbox,arrayOf("address"),null,null,"date DESC")}catch(_:IllegalArgumentException){context.contentResolver.query(inbox,arrayOf("address"),null,null,null)}){"SMS provider unavailable"}
   cursor.use{c->
    while(c.moveToNext()&&result.size<500){c.getString(0)?.trim()?.takeIf{it.length in 1..100}?.let{result.putIfAbsent(BankParser.sender(it),it)}}
   }
