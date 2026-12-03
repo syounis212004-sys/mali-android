@@ -74,6 +74,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  var labResult by mutableStateOf<ParseResult?>(null);private set
  var labHistory by mutableStateOf<List<ParseResult.Candidate>>(emptyList());private set
  private var labKeys=mutableSetOf<String>()
+ private val labIgnoredRules=mutableSetOf<String>()
  private var labSender=""
  private var labBody=""
  var restorePreview by mutableStateOf<Snapshot?>(null);private set
@@ -161,13 +162,13 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
     java.security.KeyStore.getInstance("AndroidKeyStore").apply{load(null);deleteEntry("mali-sms-allow-bank-inbox-v1")}
     prefs.edit().clear().commit()
    }
-   configured=false;biometricEnabled=false;recoveryReady=false;smsEnabled=false;hidden=true;lockDelaySeconds=0;screenshotsAllowed=false;smsNotices=false;reviewNotices=false;publicNotices=false;budgetNotices=false;debtNotices=false;backupReminderDays=0;arabic=true;theme="system";palette="emerald";compact=false;arabicDigits=false;accountCards=true;reduceMotion=false;haptics=false;fontStyle="sans";onboardingDone=false;currencyCode=false;homeOrder="balances,accounts,activity,privacy";shortcut="";retentionDays=90;trashDays=30;restoreSettings=null;labHistory=emptyList();labResult=null;labKeys.clear();labSender="";labBody=""
+   configured=false;biometricEnabled=false;recoveryReady=false;smsEnabled=false;hidden=true;lockDelaySeconds=0;screenshotsAllowed=false;smsNotices=false;reviewNotices=false;publicNotices=false;budgetNotices=false;debtNotices=false;backupReminderDays=0;arabic=true;theme="system";palette="emerald";compact=false;arabicDigits=false;accountCards=true;reduceMotion=false;haptics=false;fontStyle="sans";onboardingDone=false;currencyCode=false;homeOrder="balances,accounts,activity,privacy";shortcut="";retentionDays=90;trashDays=30;restoreSettings=null;labHistory=emptyList();labResult=null;labKeys.clear();labIgnoredRules.clear();labSender="";labBody=""
   }
  }
 
  fun lock(){
   if(busy){lockAfterWork=true;return}
-  locked=true;resetOnlineUpdate();dismissUpdate();recoveryToken=null;snapshot=Snapshot();labHistory=emptyList();labResult=null;labKeys.clear();labBody="";labSender="";restorePreview=null;restoreSettings=null;message=""
+  locked=true;resetOnlineUpdate();dismissUpdate();recoveryToken=null;snapshot=Snapshot();labHistory=emptyList();labResult=null;labKeys.clear();labIgnoredRules.clear();labBody="";labSender="";restorePreview=null;restoreSettings=null;message=""
   inboxKey=null;availableSenders=emptyList();importPreview=null;smsIssue="";importResult="";importProgress=null;db?.close();db=null;repo=null;configured=vault.configured()
  }
  private suspend fun refresh(){
@@ -390,7 +391,11 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  fun parseDemo(sender:String,allowed:String,body:String){
   if(locked)return
   labSender=sender;labBody=body
-  labResult=SmsParser(allowed.split(",").map{it.trim()}.filter{it.isNotBlank()}.toSet(),snapshot.rules.map{it.id}.toSet()).parse(sender,body)
+  labResult=if(BankParser.sender(sender) !in allowed.split(",").map(BankParser::sender)||BankParser.template(sender,body) in labIgnoredRules)ParseResult.Ignored else when(val p=BankParser.parse(body)){
+   BankResult.Ignored->ParseResult.Ignored
+   is BankResult.Review->ParseResult.Review(p.reason)
+   is BankResult.Candidate->ParseResult.Candidate(p.amount,p.income,p.merchant)
+  }
  }
  fun confirmDemo(){
   val c=labResult as? ParseResult.Candidate?:return
@@ -400,8 +405,8 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  }
  fun ignoreDemo(){
   if(locked||labBody.isBlank()||labResult is ParseResult.Ignored)return
-  val rule=IgnoreRule(SmsParser.ruleKey(labSender,labBody),t("نمط رسالة تجريبية","Synthetic SMS pattern"))
-  perform{withContext(Dispatchers.IO){checkNotNull(repo).rule(rule)};refresh();labResult=ParseResult.Ignored;labBody=""}
+  labIgnoredRules.add(BankParser.template(labSender,labBody))
+  labResult=ParseResult.Ignored;labBody="";labSender=""
  }
  fun removeRule(r:IgnoreRule){perform{withContext(Dispatchers.IO){checkNotNull(repo).removeRule(r.id)};refresh()}}
  fun updateBackupReminder(days:Int){require(days in setOf(0,7,14,30));backupReminderDays=days;prefs.edit().putInt("backupReminderDays",days).apply();BackupReminder.schedule(getApplication(),days)}

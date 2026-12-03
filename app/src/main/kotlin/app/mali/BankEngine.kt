@@ -89,7 +89,9 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
  }
  suspend fun confirm(e:BankEvent,a:Account,amount:Money,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false,externalTransfer:Boolean=false):Boolean{
   require(amount.currency.name==a.currency&&amount.minor>0)
+  require(e.body?.let{!BankParser.isExceptional(it)&&!BankParser.sensitive(it)}==true)
   val p=e.body?.let(BankParser::parse) as? BankResult.Candidate
+  require(p==null||p.amount.currency==amount.currency)
   require(p?.refund!=true&&(!externalTransfer&&p?.transfer!=true||externalTransfer&&p?.transfer==true&&p.amount==amount&&p.income==income))
   val matches=p!=null&&p.amount==amount&&p.income==income
   val ref=p?.reference?.let{BankParser.referenceId(e.sender,a.id,it)}
@@ -125,7 +127,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
  }
  suspend fun confirmRefund(e:BankEvent,original:Entry,amount:Money):Boolean{
   val p=e.body?.let(BankParser::parse) as? BankResult.Candidate?:return false
-  require(p.refund&&p.amount==amount&&original.currency==amount.currency.name)
+  require(p.refund&&p.amount==amount&&original.currency==amount.currency.name&&mapping(repo.snapshot(),e.sender,p)?.accountId==original.accountId)
   val ref=p.reference?.let{BankParser.referenceId(e.sender,original.accountId,"refund:"+it)}
   return bank.confirmRefund(e.id,original.id,amount.minor,"Bank refund",ref,p.balance?.minor)
  }

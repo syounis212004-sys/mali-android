@@ -3,6 +3,7 @@ import android.Manifest
 import android.content.*
 import android.content.pm.PackageManager
 import android.provider.Telephony
+import app.mali.sms.BankParser
 import java.util.concurrent.Executors
 class BankSmsReceiver:BroadcastReceiver(){
  companion object{private val worker=Executors.newSingleThreadExecutor()}
@@ -14,7 +15,7 @@ class BankSmsReceiver:BroadcastReceiver(){
     val parts=Telephony.Sms.Intents.getMessagesFromIntent(intent)
     if(parts.isNotEmpty()){
      val sender=parts.first().originatingAddress
-     if(sender!=null&&parts.all{it.originatingAddress==sender}){
+     if(sender!=null&&parts.all{it.originatingAddress?.let(BankParser::sender)==BankParser.sender(sender)}){
       val inbox=BankInbox(app)
       if(inbox.capture(IncomingSms(sender,parts.first().timestampMillis,parts.joinToString(""){it.messageBody.orEmpty()}))){
        app.sendBroadcast(Intent("app.mali.INBOX_CHANGED").setPackage(app.packageName));BankNotices.arrived(app)
