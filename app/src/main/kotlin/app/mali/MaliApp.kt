@@ -85,7 +85,7 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
   if(vm.haptics)feedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
  }
  fun back(){page=if(page !in primary)origin else Page.HOME}
- LaunchedEffect(vm.shortcut){when(vm.shortcut){"REVIEW"->navigate(Page.BANK);"BUDGET"->navigate(Page.BUDGET);"EXPENSE","INCOME","TRANSFER"->{navigate(Page.MOVES);entryKind=vm.shortcut;dialog=if(vm.snapshot.accounts.isEmpty())"account" else "entry"}};if(vm.shortcut.isNotBlank())vm.consumeShortcut()}
+ LaunchedEffect(vm.shortcut){when(vm.shortcut){"REVIEW"->{vm.openBankReviews();navigate(Page.BANK)};"BUDGET"->navigate(Page.BUDGET);"EXPENSE","INCOME","TRANSFER"->{navigate(Page.MOVES);entryKind=vm.shortcut;dialog=if(vm.snapshot.accounts.isEmpty())"account" else "entry"}};if(vm.shortcut.isNotBlank())vm.consumeShortcut()}
  fun label(p:Page)=when(p){Page.HOME->vm.t("الرئيسية","Home");Page.ACCOUNTS->vm.t("الحسابات","Accounts");Page.MOVES->vm.t("الحركات","Activity");Page.BUDGET->vm.t("الميزانية","Budget");Page.MORE->vm.t("المزيد","More");Page.LAB->vm.t("مختبر الرسائل","SMS lab");Page.BANK->vm.t("الرسائل","SMS");Page.LEDGER->vm.t("المحاسبة","Ledger");Page.SECURITY->vm.t("الأمان","Security");Page.PLANNING->vm.t("التخطيط","Planning");Page.REPORTS->vm.t("التقارير","Reports");Page.RECEIPTS->vm.t("الفواتير","Receipts");Page.UPDATES->vm.t("التحديثات","Updates")}
  val reviewCount=remember(vm.snapshot.sms){vm.snapshot.sms.count{it.status=="REVIEW"}}
  androidx.activity.compose.BackHandler(enabled=page!=Page.HOME&&dialog.isEmpty()){back()}
@@ -104,7 +104,7 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
   floatingActionButton={if(page in listOf(Page.MOVES,Page.ACCOUNTS,Page.BUDGET))ExtendedFloatingActionButton(onClick={dialog=when(page){Page.ACCOUNTS->"account";Page.BUDGET->"budget";else->if(vm.snapshot.accounts.isEmpty())"account" else "entry"}},icon={Icon(Icons.Default.Add,null)},text={Text(when(page){Page.ACCOUNTS->vm.t("حساب","Account");Page.BUDGET->vm.t("ميزانية","Budget");else->vm.t("إضافة","Add")})})}
  ){padding->
   Row(Modifier.fillMaxSize().padding(padding)){
-   if(wide)NavigationRail(containerColor=MaterialTheme.colorScheme.surface){items.forEach{(p,ic)->NavigationRailItem(selected=page==p||page !in primary&&origin==p,onClick={navigate(p)},icon={Icon(ic,null)},label={Text(label(p))},modifier=Modifier.testTag("nav-"+p.name))}}
+   if(wide)NavigationRail(containerColor=MaterialTheme.colorScheme.surface){items.forEach{(p,ic)->NavigationRailItem(selected=page==p||page !in primary&&origin==p,onClick={navigate(p)},icon={if(p==Page.BANK&&reviewCount>0)BadgedBox(badge={Badge{Text(if(reviewCount>99)"99+" else reviewCount.toString())}}){Icon(ic,null)}else Icon(ic,null)},label={Text(label(p))},modifier=Modifier.testTag("nav-"+p.name))}}
    Box(Modifier.weight(1f).fillMaxHeight(),contentAlignment=Alignment.TopCenter){
     Box(Modifier.widthIn(max=900.dp).fillMaxSize()){
      AnimatedContent(targetState=page,transitionSpec={
@@ -113,7 +113,7 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
      },label="destination"){target->
       holder.SaveableStateProvider(target.name){
        when(target){
-        Page.HOME->Home(vm,{navigate(Page.ACCOUNTS)},{navigate(Page.MOVES)},{dialog="account"},{dialog="entry"},bank={navigate(Page.BANK)},planning={navigate(Page.PLANNING)},reports={navigate(Page.REPORTS)},budget={navigate(Page.BUDGET)})
+        Page.HOME->Home(vm,{navigate(Page.ACCOUNTS)},{navigate(Page.MOVES)},{dialog="account"},{dialog="entry"},bank={vm.openBankReviews();navigate(Page.BANK)},planning={navigate(Page.PLANNING)},reports={navigate(Page.REPORTS)},budget={navigate(Page.BUDGET)})
         Page.ACCOUNTS->AccountList(vm)
         Page.MOVES->ActivityList(vm)
         Page.BUDGET->BudgetList(vm)
@@ -293,7 +293,7 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
 }
 @Composable private fun EntryDialog(vm:MaliViewModel,initialKind:String,close:()->Unit){
  val accounts=vm.snapshot.accounts;if(accounts.isEmpty()){LaunchedEffect(Unit){close()};return}
- var accountId by remember{mutableStateOf(accounts.first().id)};val a=accounts.first{it.id==accountId}
+ var accountId by remember{mutableStateOf(accounts.first().id)};val a=accounts.firstOrNull{it.id==accountId}?:return
  var kind by remember{mutableStateOf(initialKind)};var otherId by remember{mutableStateOf("")}
  var value by remember{mutableStateOf("")};var title by remember{mutableStateOf("")};var category by remember{mutableStateOf("")}
  AlertDialog(onDismissRequest=close,title={Text(vm.t("حركة مالية","Transaction"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){

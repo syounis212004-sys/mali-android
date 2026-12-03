@@ -81,7 +81,14 @@ class LedgerExtras(private val db:MaliDatabase){
  suspend fun edit(entryId:String,title:String,minor:Long,category:String,notes:String)=db.withTransaction{
   val s=repo.snapshot();val e=s.activeEntries.single{it.id==entryId};require(minor==e.minor||canChangeAmount(s,e));require(title.isNotBlank()&&title.length<=150&&category.length<=100&&notes.length<=1000)
   revise(e,e.copy(title=title,minor=minor,category=category,notes=notes),"EDIT",s)
-  s.sms.filter{it.entryId==e.id}.forEach{event->dao.updateSms(event.copy(reason="corrected"));if(minor!=e.minor)s.templates.filter{it.sender==event.sender&&it.auto}.forEach{dao.putTemplate(it.copy(auto=false))}}
+  s.sms.filter{it.entryId==e.id}.forEach{event->
+   dao.updateSms(event.copy(reason="corrected"))
+   if(minor!=e.minor){
+    event.patternKey?.let{key->val prior=s.templates.firstOrNull{it.id==key};dao.putTemplate(BankTemplate(key,event.sender,prior?.category.orEmpty(),false,true))}
+    s.templates.filter{it.sender==event.sender&&it.auto}.forEach{dao.putTemplate(it.copy(auto=false))}
+   }
+   if(category!=e.category&&category.isNotBlank())event.merchantKey?.let{key->dao.putTemplate(BankTemplate(key,event.sender,category,false))}
+  }
  }
  suspend fun trash(entryId:String)=db.withTransaction{val s=repo.snapshot();val e=s.activeEntries.single{it.id==entryId};editable(s,e);revise(e,e.copy(deletedAt=System.currentTimeMillis()),"TRASH",s)}
  suspend fun restore(entryId:String)=db.withTransaction{val s=repo.snapshot();val e=s.entries.single{it.id==entryId};require(e.deletedAt!=null);editable(s,e);revise(e,e.copy(deletedAt=null),"RESTORE",s)}
@@ -124,7 +131,7 @@ class LedgerExtras(private val db:MaliDatabase){
    s.revisions.forEach{r->require(s.entries.any{it.id==r.entryId}&&r.previous.length<=8000&&EntryJson.decode(JSONObject(r.previous)).id==r.entryId)}
    s.entries.filter{it.kind=="REFUND"&&it.deletedAt==null}.groupBy{it.relatedId}.forEach{(id,refunds)->val e=s.activeEntries.single{it.id==id};require(e.kind=="EXPENSE"&&refunds.all{it.accountId==e.accountId&&it.currency==e.currency}&&refunds.fold(BigInteger.ZERO){a,p->a+BigInteger.valueOf(p.minor)}<=BigInteger.valueOf(e.minor))}
    s.entries.filter{it.kind in listOf("FX_OUT","FX_IN")}.forEach{require(it.groupId!=null)}
-   s.entries.filter{it.groupId!=null}.groupBy{it.groupId}.forEach{(_,g)->val a=g.single{it.kind=="FX_OUT"};val b=g.single{it.kind=="FX_IN"};require(a.currency!=b.currency&&a.accountId!=b.accountId&&g.size in 2..3&&g.all{it.deletedAt==null}&&g.filter{it.kind=="EXPENSE"}.all{it.accountId==a.accountId&&it.currency==a.currency})}
+   s.entries.filter{it.groupId!=null}.groupBy{it.groupId}.forEach{(_,g)->val a=g.single{it.kind=="FX_OUT"};val b=g.single{it.kind=="FX_IN"};val fees=g.filter{it.kind=="EXPENSE"};require(a.currency!=b.currency&&a.accountId!=b.accountId&&g.size in 2..4&&g.size==2+fees.size&&g.all{it.deletedAt==null}&&fees.map{it.accountId}.distinct().size==fees.size&&fees.all{it.minor>0&&((it.accountId==a.accountId&&it.currency==a.currency)||(it.accountId==b.accountId&&it.currency==b.currency))})}
   }
  }
 }

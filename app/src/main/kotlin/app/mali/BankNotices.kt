@@ -13,7 +13,7 @@ object BankNotices{
   val public=prefs.getBoolean("publicNotices",false);val channelId=category+if(public)"_public" else "_secret"
   val channel=NotificationChannel(channelId,name,NotificationManager.IMPORTANCE_LOW)
   channel.lockscreenVisibility=if(public)Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_SECRET;manager.createNotificationChannel(channel)
-  val intent=PendingIntent.getActivity(context,0,Intent(context,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+  val intent=PendingIntent.getActivity(context,id,MaliShortcuts.intent(context,when(id){301,302->"REVIEW";304->"BUDGET";else->"HOME"}),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
   val ar=prefs.getBoolean("arabic",true)
   val n=NotificationCompat.Builder(context,channelId).setSmallIcon(app.mali.R.drawable.ic_mali).setContentTitle(if(ar)"مالي" else "Mali").setContentText(if(ar)arText else enText).setContentIntent(intent).setAutoCancel(true).setVisibility(if(public)NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_SECRET).build()
   if(android.os.Build.VERSION.SDK_INT<33||context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==android.content.pm.PackageManager.PERMISSION_GRANTED)runCatching{manager.notify(id,n)}
