@@ -1,16 +1,19 @@
 package app.mali.data
 import androidx.room.*
 @Entity(tableName="bank_senders")
-data class BankSender(@PrimaryKey val id:String,val address:String,val accountId:String?,val suffix:String?,val auto:Boolean=false)
-@Entity(tableName="bank_events",indices=[Index("received"),Index("referenceKey")])
-data class BankEvent(@PrimaryKey val id:String,val sender:String,val body:String?,val received:Long,val status:String="REVIEW",val reason:String="",val entryId:String?=null,val referenceKey:String?=null)
+data class BankSender(@PrimaryKey val id:String,val address:String,val accountId:String?,val suffix:String?,val auto:Boolean=false,
+ @ColumnInfo(defaultValue="'SMS'") val channel:String="SMS",val packageName:String?=null,val signerSha256:String?=null,
+ @ColumnInfo(defaultValue="0") val approvedAt:Long=0,@ColumnInfo(defaultValue="1") val enabled:Boolean=true)
+@Entity(tableName="bank_events",indices=[Index("received"),Index("referenceKey"),Index(value=["channel","deliveryKey"],unique=true)])
+data class BankEvent(@PrimaryKey val id:String,val sender:String,val body:String?,val received:Long,val status:String="REVIEW",val reason:String="",val entryId:String?=null,val referenceKey:String?=null,
+ @ColumnInfo(defaultValue="'SMS'") val channel:String="SMS",val deliveryKey:String?=null)
 @Entity(tableName="bank_templates")
 data class BankTemplate(@PrimaryKey val id:String,val sender:String,val category:String,val auto:Boolean=false)
 class BankRepository(private val db:MaliDatabase){
  private val dao=db.dao()
  private val ledger=JournalRepository(db)
  suspend fun sender(s:BankSender)=db.withTransaction{
-  require(s.id.length in 1..100&&s.address.length in 1..100&&(s.accountId==null||dao.accounts().any{it.id==s.accountId}));dao.putSender(s)
+  require(s.id.length in 1..100&&s.address.length in 1..100&&(s.accountId==null||dao.accounts().any{it.id==s.accountId}));require(s.channel in setOf("SMS","NOTIFICATION")&&(s.channel=="SMS"||s.packageName?.isNotBlank()==true&&s.signerSha256?.isNotBlank()==true&&s.accountId!=null));dao.putSender(s)
  }
  suspend fun createMappedAccount(a:Account,s:BankSender)=db.withTransaction{
   require(s.accountId==a.id&&s.id.length in 1..100&&s.address.length in 1..100)
@@ -18,15 +21,15 @@ class BankRepository(private val db:MaliDatabase){
  }
  suspend fun removeSender(id:String)=db.withTransaction{dao.removeSender(id)}
  suspend fun capture(e:BankEvent):Boolean=db.withTransaction{dao.insertSms(e)!=-1L}
- suspend fun confirm(id:String,entry:Entry,fee:Entry?,referenceKey:String?,templates:List<BankTemplate>,opening:Entry?=null,reportedBalance:Long?=null):Boolean=db.withTransaction{
+ suspend fun confirm(id:String,entry:Entry,fee:Entry?,referenceKey:String?,templates:List<BankTemplate>,opening:Entry?=null,reportedBalance:Long?=null,referenceAliases:Set<String> = emptySet()):Boolean=db.withTransaction{
   val e=dao.sms().single{it.id==id};if(e.status!="REVIEW")return@withTransaction false
   if(referenceKey!=null){
-   val old=dao.sms().firstOrNull{it.id!=id&&it.status=="POSTED"&&it.referenceKey==referenceKey}
+   val old=dao.sms().firstOrNull{it.id!=id&&it.status=="POSTED"&&it.referenceKey==referenceKey||it.id!=id&&it.status=="POSTED"&&it.referenceKey in referenceAliases}
    if(old!=null){
     val previous=dao.entries().firstOrNull{it.id==old.entryId}
     val oldFee=dao.entries().firstOrNull{it.source==old.id+":fee"}
-    val same=previous!=null&&previous.deletedAt==null&&previous.kind==entry.kind&&previous.minor==entry.minor&&previous.currency==entry.currency&&previous.accountId==entry.accountId&&oldFee?.minor==fee?.minor
-    dao.updateSms(if(same)e.copy(status="DUPLICATE",reason="reference",body=null)else e.copy(reason="reference conflict"))
+    val same=kotlin.math.abs(old.received-e.received)<=72L*3600000&&previous!=null&&previous.deletedAt==null&&previous.kind==entry.kind&&previous.minor==entry.minor&&previous.currency==entry.currency&&previous.accountId==entry.accountId&&oldFee?.minor==fee?.minor
+    dao.updateSms(if(same)e.copy(status="DUPLICATE",reason="reference",body=null,entryId=previous?.id,referenceKey=referenceKey)else e.copy(reason="reference conflict"))
     return@withTransaction false
    }
   }

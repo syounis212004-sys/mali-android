@@ -183,7 +183,23 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    if(prefs.getString("lastDebtNotice","")!=today.toString()){BankNotices.debt(getApplication());prefs.edit().putString("lastDebtNotice",today.toString()).apply()}
   }
  }
- private suspend fun syncInboxConfig()=withContext(Dispatchers.IO){inbox.configure(smsEnabled,snapshot.senders.map{BankParser.sender(it.address)}.toSet())}
+ private suspend fun syncInboxConfig()=withContext(Dispatchers.IO){
+  val senders=snapshot.senders.filter{it.enabled}
+  val apps=senders.filter{it.channel=="NOTIFICATION"&&it.packageName!=null&&it.signerSha256!=null}.groupBy{checkNotNull(it.packageName)}
+   .mapNotNull{(pkg,links)->val signer=links.map{it.signerSha256}.distinct().singleOrNull()?:return@mapNotNull null;pkg to NotificationApproval(signer,links.minOf{it.approvedAt})}.toMap()
+  inbox.configure(smsEnabled,senders.filter{it.channel=="SMS"}.map{BankParser.sender(it.address)}.toSet(),apps)
+ }
+ fun approveNotificationSource(pkg:String,accountId:String,suffix:String){
+  if(locked)return
+  perform{
+   val signer=withContext(Dispatchers.IO){BankNotificationSources.signer(getApplication(),pkg)}?:error("App identity unavailable")
+   require(pkg!=getApplication<Application>().packageName&&snapshot.accounts.any{it.id==accountId}&&(suffix.isBlank()||suffix.matches(Regex("[0-9]{4}"))))
+   val address=BankNotificationSources.address(pkg)
+   val source=BankSender(BankParser.eventId(address,0,accountId+":"+suffix),address,accountId,suffix.ifBlank{null},true,"NOTIFICATION",pkg,signer,System.currentTimeMillis())
+   withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).sender(source)}
+   refresh();syncInboxConfig()
+  }
+ }
  fun updateSmsEnabled(enabled:Boolean){
   if(locked)return
   perform{smsEnabled=enabled;prefs.edit().putBoolean("smsEnabled",enabled).apply();syncInboxConfig();if(enabled)drainInboxInternal()}
@@ -205,7 +221,10 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    val suffix=parsed.suffix
    val sender=snapshot.senders.firstOrNull{BankParser.sender(it.address)==e.sender}?.address?:e.sender
    val normalized=BankParser.sender(sender)
-   val mapping=BankSender(normalized+if(suffix==null)"" else "#"+suffix,sender,a.id,suffix,false)
+   val mapping=if(e.channel=="NOTIFICATION"){
+    val source=snapshot.senders.first{it.channel=="NOTIFICATION"&&BankParser.sender(it.address)==e.sender}
+    source.copy(id=BankParser.eventId(source.address,0,a.id+":"+suffix.orEmpty()),accountId=a.id,suffix=suffix)
+   }else BankSender(normalized+if(suffix==null)"" else "#"+suffix,sender,a.id,suffix,false)
    withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).createMappedAccount(a,mapping)}
    refresh();syncInboxConfig()
   }
@@ -236,14 +255,14 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    if(start>end||end>LocalDate.now()){smsIssue=t("تحقق من ترتيب التاريخين وألا تكون النهاية في المستقبل.","Check date order; end cannot be in the future.");return@smsWork}
    val zone=ZoneId.systemDefault()
    val from=start.atStartOfDay(zone).toInstant().toEpochMilli();val until=end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-   val approved=snapshot.senders.map{it.address}.toSet()
+   val approved=snapshot.senders.filter{it.enabled&&it.channel=="SMS"}.map{it.address}.toSet()
    val existing=snapshot.sms.map{it.id}.toHashSet()
    importPreview=withContext(Dispatchers.IO){val batch=SmsImport.messages(getApplication(),approved,from,until);val fresh=batch.messages.filterNot{BankParser.eventId(it.sender,it.date,it.body) in existing};batch.copy(messages=fresh,duplicates=batch.messages.size-fresh.size)}
   }}
  }
  fun previewPastedSms(sender:String,body:String,date:String){
   if(locked||busy)return
-  if(snapshot.senders.none{BankParser.sender(it.address)==BankParser.sender(sender)}){smsIssue=t("اختر مرسلًا معتمدًا.","Choose an approved sender.");return}
+  if(snapshot.senders.none{it.enabled&&it.channel=="SMS"&&BankParser.sender(it.address)==BankParser.sender(sender)}){smsIssue=t("اختر مرسلًا معتمدًا.","Choose an approved sender.");return}
   if(!BankParser.eligible(body)){smsIssue=t("النص ليس عملية مالية مؤهلة أو يحتوي على معلومات حساسة. لم يُحفظ.","Not an eligible financial SMS or contains sensitive information. Nothing saved.");return}
   perform{smsWork{
    val day=SmsImport.parseDate(date)
@@ -277,20 +296,21 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   }finally{importProgress=null}
  }}}
  private suspend fun drainInboxInternal(force:Boolean=false){
-  if(!smsEnabled&&!force)return
+  if(!smsEnabled&&!force&&snapshot.senders.none{it.enabled&&it.channel=="NOTIFICATION"})return
   val previousReviews=snapshot.sms.count{it.status=="REVIEW"}
   val key=inboxKey?:return
   var failures=0
   withContext(Dispatchers.IO){
    val bank=BankRepository(checkNotNull(db));val engine=BankEngine(checkNotNull(repo),bank)
    for(file in inbox.pending()){
-    try{engine.accept(inbox.read(file,key));inbox.acknowledge(file)}catch(e:CancellationException){throw e}catch(_:Exception){failures++}
+    try{val item=inbox.read(file,key);if(item.channel=="SMS"&&!smsEnabled&&!force)continue
+     if(engine.accept(item)==BankEngine.AcceptOutcome.UNAPPROVED){failures++;continue};inbox.acknowledge(file)}catch(e:CancellationException){throw e}catch(_:Exception){failures++}
    }
    bank.expire(System.currentTimeMillis()-retentionDays.toLong()*86400000L)
   }
   refresh();if(snapshot.sms.count{it.status=="REVIEW"}>previousReviews)BankNotices.review(getApplication());if(failures>0)message=t("بعض الرسائل ما زالت محفوظة لإعادة المحاولة","Some encrypted messages remain for retry")
  }
- fun syncSms(){if(locked||!smsEnabled)return;if(busy){pendingInboxDrain=true;return};perform{drainInboxInternal()}}
+ fun syncSms(){if(locked||!smsEnabled&&snapshot.senders.none{it.enabled&&it.channel=="NOTIFICATION"})return;if(busy){pendingInboxDrain=true;return};perform{drainInboxInternal()}}
  fun processCapturedSms(){if(!locked&&!busy)perform{drainInboxInternal(true)}}
  fun confirmBank(e:BankEvent,account:Account,amount:String,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false){
   if(locked)return
@@ -455,7 +475,10 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  fun dismissRestore(){restorePreview=null;restoreSettings=null}
  fun restore(merge:Boolean=false){
   val preview=restorePreview?:return
-  perform{withContext(Dispatchers.IO){if(merge)checkNotNull(repo).merge(preview)else checkNotNull(repo).replace(preview)};restorePreview=null;if(!merge)restoreSettings?.let(::restorePortableSettings);restoreSettings=null;refresh();syncInboxConfig();message=t("تمت الاستعادة","Backup restored")}
+  perform{
+   check(merge||withContext(Dispatchers.IO){inbox.pending().isEmpty()}){"Process pending captured events before replacing vault"}
+   val safe=preview.copy(senders=preview.senders.map{source->if(source.channel=="NOTIFICATION"&&(!merge||snapshot.senders.none{it.id==source.id}))source.copy(enabled=false)else source})
+   withContext(Dispatchers.IO){if(merge)checkNotNull(repo).merge(safe)else checkNotNull(repo).replace(safe)};restorePreview=null;if(!merge)restoreSettings?.let(::restorePortableSettings);restoreSettings=null;refresh();syncInboxConfig();message=t("تمت الاستعادة","Backup restored")}
  }
  override fun onCleared(){db?.close();super.onCleared()}
 }

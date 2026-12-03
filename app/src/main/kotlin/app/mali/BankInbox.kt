@@ -12,7 +12,8 @@ import javax.crypto.*
 import javax.crypto.spec.*
 import org.json.*
 /** Receiver owns only public encryption key and independently encrypted allowlist. */
-data class IncomingSms(val sender:String,val date:Long,val body:String)
+data class IncomingSms(val sender:String,val date:Long,val body:String,val channel:String="SMS",val deliveryKey:String?=null)
+data class NotificationApproval(val signer:String,val approvedAt:Long)
 class BankInbox(private val context:Context,private val namespace:String="bank-inbox-v1"){
  private val root=File(context.noBackupFilesDir,namespace).apply{mkdirs()}
  private val keyFile=AtomicFile(File(root,"keys"))
@@ -44,7 +45,7 @@ class BankInbox(private val context:Context,private val namespace:String="bank-i
  private fun decode(s:String)=android.util.Base64.decode(s,android.util.Base64.NO_WRAP)
  fun open(dbKey:ByteArray):PrivateKey=synchronized(lock){
   if(!keyFile.baseFile.exists()){
-   check(queue.listFiles().orEmpty().none{it.extension=="sms"}){"Inbox key missing"}
+   check(queue.listFiles().orEmpty().none{it.extension in setOf("sms","env")}){"Inbox key missing"}
    val pair=KeyPairGenerator.getInstance("RSA").apply{initialize(2048)}.generateKeyPair()
    val privateBytes=pair.private.encoded
    val enc=try{encrypt(SecretKeySpec(dbKey,"AES"),privateBytes,"mali-inbox-private-v1")}finally{privateBytes.fill(0)}
@@ -53,9 +54,10 @@ class BankInbox(private val context:Context,private val namespace:String="bank-i
   val raw=decrypt(SecretKeySpec(dbKey,"AES"),decode(keys().getString("private")),"mali-inbox-private-v1")
   try{KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(raw))}finally{raw.fill(0)}
  }
- fun configure(enabled:Boolean,senders:Set<String>){synchronized(lock){
+ fun configure(enabled:Boolean,senders:Set<String>,notifications:Map<String,NotificationApproval> = emptyMap()){synchronized(lock){
   require(senders.size<=1000)
-  val data=JSONObject().put("enabled",enabled).put("senders",JSONArray(senders.map(BankParser::sender))).toString().toByteArray()
+  val apps=JSONObject();notifications.forEach{(pkg,approval)->apps.put(pkg,JSONObject().put("signer",approval.signer).put("approvedAt",approval.approvedAt))}
+  val data=JSONObject().put("enabled",enabled).put("senders",JSONArray(senders.map(BankParser::sender))).put("notifications",apps).toString().toByteArray()
   try{write(config,encrypt(allowKey(true),data,"mali-inbox-allow-v1"))}finally{data.fill(0)}
  }}
  fun allowed():Set<String> =synchronized(lock){
@@ -63,28 +65,45 @@ class BankInbox(private val context:Context,private val namespace:String="bank-i
   val data=decrypt(allowKey(false),config.readFully(),"mali-inbox-allow-v1")
   try{val j=JSONObject(data.toString(Charsets.UTF_8));if(!j.getBoolean("enabled"))emptySet()else j.getJSONArray("senders").let{a->(0 until a.length()).map{a.getString(it)}.toSet()}}finally{data.fill(0)}
  }
+ private fun notificationApproval(pkg:String):NotificationApproval?=synchronized(lock){
+  if(!config.baseFile.exists())return@synchronized null
+  val bytes=decrypt(allowKey(false),config.readFully(),"mali-inbox-allow-v1")
+  try{JSONObject(bytes.toString(Charsets.UTF_8)).optJSONObject("notifications")?.optJSONObject(pkg)?.let{NotificationApproval(it.getString("signer"),it.getLong("approvedAt"))}}finally{bytes.fill(0)}
+ }
+ fun allowsNotification(pkg:String,date:Long):Boolean=synchronized(lock){
+  val approval=notificationApproval(pkg)?:return@synchronized false
+  date>=approval.approvedAt&&BankNotificationSources.signerMatches(context,pkg,approval.signer)
+ }
+ fun captureNotification(pkg:String,date:Long,key:String,body:String):Boolean=synchronized(lock){
+  if(!allowsNotification(pkg,date))return@synchronized false
+  captureApproved(IncomingSms(BankNotificationSources.address(pkg),date,body,"NOTIFICATION",key))
+ }
  fun capture(s:IncomingSms):Boolean=synchronized(lock){
-  if(BankParser.sender(s.sender) !in allowed()||s.date<0||!BankParser.eligible(s.body))return@synchronized false
-  check(queue.listFiles().orEmpty().count{it.extension=="sms"}<10000){"Inbox full"}
+  if(s.channel!="SMS"||BankParser.sender(s.sender) !in allowed())return@synchronized false
+  captureApproved(s)
+ }
+ private fun captureApproved(s:IncomingSms):Boolean{
+  if(s.date<0||!BankParser.eligible(s.body))return false
+  check(queue.listFiles().orEmpty().count{it.extension in setOf("sms","env")}<10000){"Inbox full"}
   val publicKey=KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(decode(keys().getString("public"))))
   val secret=ByteArray(32).also(random::nextBytes)
-  val id=UUID.randomUUID().toString()+".sms"
-  val plain=JSONObject().put("sender",s.sender).put("date",s.date).put("body",s.body).toString().toByteArray()
+  val id=UUID.randomUUID().toString()+if(s.channel=="NOTIFICATION")".env" else ".sms"
+  val plain=JSONObject().put("sender",s.sender).put("date",s.date).put("body",s.body).put("channel",s.channel).put("deliveryKey",s.deliveryKey?:JSONObject.NULL).toString().toByteArray()
   try{
    val wrap=Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");wrap.init(Cipher.ENCRYPT_MODE,publicKey,oaep)
    val encrypted=encrypt(SecretKeySpec(secret,"AES"),plain,id)
    write(AtomicFile(File(queue,id)),wrap.doFinal(secret)+encrypted)
   }finally{secret.fill(0);plain.fill(0)}
-  true
+  return true
  }
- fun pending():List<File> =synchronized(lock){queue.listFiles().orEmpty().filter{it.extension=="sms"}.sortedBy{it.lastModified()}}
+ fun pending():List<File> =synchronized(lock){queue.listFiles().orEmpty().filter{it.extension in setOf("sms","env")}.sortedBy{it.lastModified()}}
  fun read(file:File,key:PrivateKey):IncomingSms{
   require(file.parentFile==queue&&file.length() in 285..40000)
   val bytes=AtomicFile(file).readFully()
   val wrap=Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");wrap.init(Cipher.DECRYPT_MODE,key,oaep)
   val secret=wrap.doFinal(bytes,0,256)
   val raw=try{decrypt(SecretKeySpec(secret,"AES"),bytes.copyOfRange(256,bytes.size),file.name)}finally{secret.fill(0)}
-  return try{val j=JSONObject(raw.toString(Charsets.UTF_8));IncomingSms(j.getString("sender"),j.getLong("date"),j.getString("body"))}finally{raw.fill(0)}
+  return try{val j=JSONObject(raw.toString(Charsets.UTF_8));IncomingSms(j.getString("sender"),j.getLong("date"),j.getString("body"),j.optString("channel","SMS"),if(j.isNull("deliveryKey"))null else j.getString("deliveryKey"))}finally{raw.fill(0)}
  }
  fun acknowledge(file:File){synchronized(lock){require(file.parentFile==queue);check(file.delete()||!file.exists())}}
 }

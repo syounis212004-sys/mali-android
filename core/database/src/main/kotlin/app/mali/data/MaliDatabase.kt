@@ -84,7 +84,7 @@ interface MaliDao{
  @Query("DELETE FROM budgets") suspend fun clearBudgets()
  @Query("DELETE FROM rules") suspend fun clearRules()
 }
-@Database(entities=[Account::class,Entry::class,Budget::class,IgnoreRule::class,BankSender::class,BankEvent::class,BankTemplate::class,FinanceCategory::class,FxQuote::class,QuickEntry::class,ExpenseSplit::class,EntryRevision::class,PlanItem::class,PlanPayment::class,BudgetPolicy::class,Receipt::class],version=3,exportSchema=true)
+@Database(entities=[Account::class,Entry::class,Budget::class,IgnoreRule::class,BankSender::class,BankEvent::class,BankTemplate::class,FinanceCategory::class,FxQuote::class,QuickEntry::class,ExpenseSplit::class,EntryRevision::class,PlanItem::class,PlanPayment::class,BudgetPolicy::class,Receipt::class],version=4,exportSchema=true)
 abstract class MaliDatabase:RoomDatabase(){
  abstract fun dao():MaliDao
  companion object{
@@ -120,9 +120,21 @@ abstract class MaliDatabase:RoomDatabase(){
     db.execSQL("CREATE TABLE budget_policies (id TEXT NOT NULL PRIMARY KEY, startDay INTEGER NOT NULL, rollover INTEGER NOT NULL, warning INTEGER NOT NULL, effective TEXT NOT NULL)")
    }
   }
+  val MIGRATION_3_4=object:Migration(3,4){
+   override fun migrate(db:SupportSQLiteDatabase){
+    db.execSQL("ALTER TABLE bank_senders ADD COLUMN channel TEXT NOT NULL DEFAULT 'SMS'")
+    db.execSQL("ALTER TABLE bank_senders ADD COLUMN packageName TEXT")
+    db.execSQL("ALTER TABLE bank_senders ADD COLUMN signerSha256 TEXT")
+    db.execSQL("ALTER TABLE bank_senders ADD COLUMN approvedAt INTEGER NOT NULL DEFAULT 0")
+    db.execSQL("ALTER TABLE bank_senders ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
+    db.execSQL("ALTER TABLE bank_events ADD COLUMN channel TEXT NOT NULL DEFAULT 'SMS'")
+    db.execSQL("ALTER TABLE bank_events ADD COLUMN deliveryKey TEXT")
+    db.execSQL("CREATE UNIQUE INDEX index_bank_events_channel_deliveryKey ON bank_events(channel,deliveryKey)")
+   }
+  }
   fun open(context:Context,password:ByteArray,name:String="mali.db"):MaliDatabase{
    System.loadLibrary("sqlcipher")
-   return Room.databaseBuilder(context.applicationContext,MaliDatabase::class.java,name).openHelperFactory(SupportOpenHelperFactory(password.copyOf())).addMigrations(MIGRATION_1_2,MIGRATION_2_3).build()
+   return Room.databaseBuilder(context.applicationContext,MaliDatabase::class.java,name).openHelperFactory(SupportOpenHelperFactory(password.copyOf())).addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4).build()
   }
  }
 }

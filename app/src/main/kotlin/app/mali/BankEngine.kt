@@ -10,15 +10,15 @@ data class MappedBankEvent(val event:BankEvent,val parsed:BankResult.Candidate,v
 data class BankPair(val debit:MappedBankEvent,val credit:MappedBankEvent)
 class BankEngine(private val repo:JournalRepository,private val bank:BankRepository){
  companion object{
-  fun mapping(s:Snapshot,sender:String,parsed:BankResult.Candidate):BankSender?{
-   val all=s.senders.filter{BankParser.sender(it.address)==BankParser.sender(sender)}
+  fun mapping(s:Snapshot,sender:String,parsed:BankResult.Candidate,channel:String="SMS"):BankSender?{
+   val all=s.senders.filter{it.enabled&&it.channel==channel&&BankParser.sender(it.address)==BankParser.sender(sender)}
    val exact=all.filter{it.suffix!=null&&it.suffix==parsed.suffix}
-   val linked=(if(exact.isNotEmpty())exact else all.filter{it.suffix==null}).singleOrNull()?:return null
-   return linked.takeIf{s.accounts.any{a->a.id==it.accountId&&a.currency==parsed.amount.currency.name}}
+   val candidates=(if(exact.isNotEmpty())exact else all.filter{it.suffix==null})
+   return candidates.filter{s.accounts.any{a->a.id==it.accountId&&a.currency==parsed.amount.currency.name}}.singleOrNull()
   }
   fun mapped(s:Snapshot,e:BankEvent):MappedBankEvent?{
    val p=e.body?.let(BankParser::parse) as? BankResult.Candidate?:return null
-   val link=mapping(s,e.sender,p)?:return null
+   val link=mapping(s,e.sender,p,e.channel)?:return null
    val account=s.accounts.single{it.id==link.accountId}
    return MappedBankEvent(e,p,link,account)
   }
@@ -43,17 +43,19 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
     })?.category.orEmpty()
   }
  }
- suspend fun accept(s:IncomingSms,allowAuto:Boolean=true){
+ enum class AcceptOutcome{CAPTURED,DUPLICATE,IGNORED,UNAPPROVED}
+ suspend fun accept(s:IncomingSms,allowAuto:Boolean=true):AcceptOutcome{
   val snap=repo.snapshot()
   val sender=BankParser.sender(s.sender)
-  if(snap.senders.none{BankParser.sender(it.address)==sender}||!BankParser.eligible(s.body))return
-  val key=BankParser.eventId(s.sender,s.date,s.body)
-  if(snap.sms.any{it.id==key})return
+  if(snap.senders.none{it.enabled&&it.channel==s.channel&&BankParser.sender(it.address)==sender})return AcceptOutcome.UNAPPROVED
+  if(!BankParser.eligible(s.body))return AcceptOutcome.IGNORED
+  val key=if(s.channel=="SMS")BankParser.eventId(s.sender,s.date,s.body)else BankParser.eventId(s.sender,s.date,checkNotNull(s.deliveryKey))
+  if(snap.sms.any{it.id==key})return AcceptOutcome.DUPLICATE
   val templateKey=BankParser.template(s.sender,s.body)
-  if(snap.rules.any{it.id==templateKey}){bank.capture(BankEvent(key,sender,null,s.date,"IGNORED","rule"));return}
+  if(snap.rules.any{it.id==templateKey}){bank.capture(BankEvent(key,sender,null,s.date,"IGNORED","rule",channel=s.channel,deliveryKey=s.deliveryKey));return AcceptOutcome.IGNORED}
   val parsed=BankParser.parse(s.body)
-  if(parsed==BankResult.Ignored)return
-  val link=(parsed as? BankResult.Candidate)?.let{mapping(snap,sender,it)}
+  if(parsed==BankResult.Ignored)return AcceptOutcome.IGNORED
+  val link=(parsed as? BankResult.Candidate)?.let{mapping(snap,sender,it,s.channel)}
   val a=snap.accounts.singleOrNull{it.id==link?.accountId}
   val possibleDuplicate=snap.sms.any{old->
    old.sender==sender&&old.body?.let(BankParser::normalize)==BankParser.normalize(s.body)&&
@@ -74,8 +76,8 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
    }
    else->"review"
   }
-  val event=BankEvent(key,sender,s.body,s.date,reason=reason)
-  if(!bank.capture(event))return
+  val event=BankEvent(key,sender,s.body,s.date,reason=reason,channel=s.channel,deliveryKey=s.deliveryKey)
+  if(!bank.capture(event))return AcceptOutcome.DUPLICATE
   if(allowAuto&&parsed is BankResult.Candidate&&parsed.transfer&&!possibleDuplicate){
    val updated=repo.snapshot()
    val pair=pair(updated,event)
@@ -85,6 +87,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   }else if(allowAuto&&parsed is BankResult.Candidate&&a!=null&&AutoDecisionPolicy.canPostReferenceBacked(parsed,link?.auto==true,possibleDuplicate)){
    confirm(event,a,parsed.amount,parsed.income,parsed.merchant.ifBlank{"Bank transaction"},suggestedCategory(snap,event,parsed),false)
   }
+  return AcceptOutcome.CAPTURED
  }
  suspend fun confirm(e:BankEvent,a:Account,amount:Money,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false,externalTransfer:Boolean=false):Boolean{
   require(amount.currency.name==a.currency&&amount.minor>0)
@@ -93,7 +96,8 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   require(p==null||p.amount.currency==amount.currency)
   require(p?.refund!=true&&(!externalTransfer&&p?.transfer!=true||externalTransfer&&p?.transfer==true&&p.amount==amount&&p.income==income))
   val matches=p!=null&&p.amount==amount&&p.income==income
-  val ref=p?.reference?.let{BankParser.referenceId(e.sender,a.id,it)}
+  val ref=p?.reference?.let{BankParser.referenceId("ACCOUNT",a.id,it)}
+  val refAliases=p?.reference?.let{r->(repo.snapshot().senders.filter{it.accountId==a.id}.map{BankParser.referenceId(it.address,a.id,r)}+BankParser.referenceId(e.sender,a.id,r)).toSet()}.orEmpty()
   val entry=Entry(UUID.randomUUID().toString(),a.id,null,if(income)Kind.INCOME.name else Kind.EXPENSE.name,a.currency,amount.minor,title.take(150),category.take(100),e.received,e.id)
   val fee=p?.fee?.takeIf{matches&&it.minor>0}?.let{Entry(UUID.randomUUID().toString(),a.id,null,Kind.EXPENSE.name,a.currency,it.minor,"Bank fee","Bank fees",e.received,e.id+":fee")}
   val templates=if(learn&&!externalTransfer&&matches&&e.body!=null){
@@ -107,7 +111,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
    val initial=Math.subtractExact(balance.minor,signed)
    Entry(UUID.randomUUID().toString(),a.id,null,Kind.OPENING.name,a.currency,initial,"Opening balance from confirmed SMS","",e.received)
   }else null
-  return bank.confirm(e.id,entry,fee,ref,templates,suggested,balance?.takeIf{matches}?.minor)
+  return bank.confirm(e.id,entry,fee,ref,templates,suggested,balance?.takeIf{matches}?.minor,refAliases)
  }
  suspend fun confirmPair(pair:BankPair,learn:Boolean):Boolean{
   val s=repo.snapshot()
@@ -126,7 +130,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
  }
  suspend fun confirmRefund(e:BankEvent,original:Entry,amount:Money):Boolean{
   val p=e.body?.let(BankParser::parse) as? BankResult.Candidate?:return false
-  require(p.refund&&p.amount==amount&&original.currency==amount.currency.name&&mapping(repo.snapshot(),e.sender,p)?.accountId==original.accountId)
+  require(p.refund&&p.amount==amount&&original.currency==amount.currency.name&&mapping(repo.snapshot(),e.sender,p,e.channel)?.accountId==original.accountId)
   val ref=p.reference?.let{BankParser.referenceId(e.sender,original.accountId,"refund:"+it)}
   return bank.confirmRefund(e.id,original.id,amount.minor,"Bank refund",ref,p.balance?.minor,original.accountId,amount.currency.name)
  }

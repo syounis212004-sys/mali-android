@@ -78,6 +78,7 @@ import java.math.BigDecimal
    }
   }
   if(section=="SETUP"){
+  item{NotificationSourcePanel(vm,permissionTick)}
   item{Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("المرسلون المعتمدون","Approved senders"),style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f));IconButton(onClick={senderEditor=null;adding=true}){Icon(Icons.Default.Add,vm.t("إضافة مرسل","Add sender"))}}}
   if(vm.snapshot.senders.isEmpty())item{Text(vm.t("أضف اسم المرسل كما يظهر في الرسالة تمامًا.","Add the sender exactly as shown in the message."),color=MaterialTheme.colorScheme.onSurfaceVariant)}
   item{
@@ -91,7 +92,7 @@ import java.math.BigDecimal
     OutlinedButton(onClick={senderEditor=null;adding=true},enabled=!vm.busy,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("senderPreset-PalPay")){Text(vm.t("بال باي · إدخال يدوي","PalPay · enter manually"))}
    }
   }
-  items(vm.snapshot.senders,key={it.id}){s->
+  items(vm.snapshot.senders.filter{it.channel=="SMS"},key={it.id}){s->
    Surface(shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surface){Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically){
     Icon(Icons.Default.AccountBalance,null);Spacer(Modifier.width(12.dp))
     Column(Modifier.weight(1f)){Text(s.address,fontWeight=FontWeight.SemiBold);Text(vm.snapshot.accounts.firstOrNull{it.id==s.accountId}?.name?:vm.t("حساب غير مربوط","No linked account"),style=MaterialTheme.typography.bodySmall);Text(if(s.auto)vm.t("تسجيل تلقائي للعمليات الواضحة","Auto-post clear transactions")else vm.t("مراجعة يدوية","Manual review"),style=MaterialTheme.typography.labelSmall)}
@@ -197,7 +198,7 @@ import java.math.BigDecimal
 }
 @Composable private fun ReviewDialog(vm:MaliViewModel,e:BankEvent,createAccount:()->Unit,close:()->Unit){
  val parsed=remember(e){e.body?.let(BankParser::parse) as? BankResult.Candidate}
- val linked=parsed?.let{BankEngine.mapping(vm.snapshot,e.sender,it)}?.accountId
+ val linked=parsed?.let{BankEngine.mapping(vm.snapshot,e.sender,it,e.channel)}?.accountId
  var account by remember{mutableStateOf(linked?:vm.snapshot.accounts.firstOrNull{it.currency==parsed?.amount?.currency?.name}?.id?:vm.snapshot.accounts.firstOrNull()?.id.orEmpty())}
  var amount by remember{mutableStateOf(parsed?.amount?.let{BigDecimal.valueOf(it.minor,it.currency.scale).toPlainString()}.orEmpty())}
  var income by remember{mutableStateOf(parsed?.income?:false)}
@@ -246,7 +247,7 @@ import java.math.BigDecimal
 @Composable private fun TransferReview(vm:MaliViewModel,e:BankEvent,close:()->Unit){
  val parsed=e.body?.let(BankParser::parse) as? BankResult.Candidate?:return
  val pair=BankEngine.pair(vm.snapshot,e)
- val mapped=BankEngine.mapping(vm.snapshot,e.sender,parsed)
+ val mapped=BankEngine.mapping(vm.snapshot,e.sender,parsed,e.channel)
  val accounts=vm.snapshot.accounts.filter{it.currency==parsed.amount.currency.name}
  var learn by remember{mutableStateOf(false)}
  var external by remember{mutableStateOf(false)}
@@ -283,7 +284,7 @@ import java.math.BigDecimal
 }
 @Composable private fun RefundReview(vm:MaliViewModel,e:BankEvent,close:()->Unit){
  val p=e.body?.let(BankParser::parse) as? BankResult.Candidate?:return
- val mapped=BankEngine.mapping(vm.snapshot,e.sender,p)
+ val mapped=BankEngine.mapping(vm.snapshot,e.sender,p,e.channel)
  val originals=vm.snapshot.activeEntries.filter{it.kind=="EXPENSE"&&it.currency==p.amount.currency.name&&it.minor>=p.amount.minor&&it.groupId==null&&(mapped?.accountId==null||it.accountId==mapped.accountId)&&vm.snapshot.splits.none{s->s.entryId==it.id}}
  val suggested=p.originalReference?.let{ref->mapped?.accountId?.let{accountId->vm.snapshot.sms.firstOrNull{it.referenceKey==BankParser.referenceId(e.sender,accountId,ref)&&it.status=="POSTED"}?.entryId}}?.takeIf{id->originals.any{it.id==id}}
  var selected by remember{mutableStateOf(suggested.orEmpty())}
