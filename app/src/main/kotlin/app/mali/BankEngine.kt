@@ -28,7 +28,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
    val b=TransferMatch.unique(a.transferCandidate(),others.map{it.transferCandidate()})?:return null
    val match=others.single{it.event.id==b.id}
    val pair=if(a.parsed.income)BankPair(match,a)else BankPair(a,match)
-   return pair.takeIf{it.credit.parsed.fee==null}
+   return pair
   }
   fun suggestedCategory(s:Snapshot,e:BankEvent,p:BankResult.Candidate?):String{
    val body=e.body?:return ""
@@ -55,6 +55,10 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   if(snap.rules.any{it.id==templateKey}){bank.capture(BankEvent(key,sender,null,s.date,"IGNORED","rule",channel=s.channel,deliveryKey=s.deliveryKey));return AcceptOutcome.IGNORED}
   val parsed=BankParser.parse(s.body)
   if(parsed==BankResult.Ignored)return AcceptOutcome.IGNORED
+  if(BankParser.isExceptional(s.body)){
+   bank.capture(BankEvent(key,sender,null,s.date,"IGNORED","not completed",channel=s.channel,deliveryKey=s.deliveryKey))
+   return AcceptOutcome.IGNORED
+  }
   val link=(parsed as? BankResult.Candidate)?.let{mapping(snap,sender,it,s.channel)}
   val a=snap.accounts.singleOrNull{it.id==link?.accountId}
   val candidate=parsed as? BankResult.Candidate
@@ -73,6 +77,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   }
   val possibleDuplicate=similarLedger||similarPending||snap.sms.any{old->
    if(old.status=="POSTED"&&old.referenceKey in refKeys)return@any false
+   if(old.status=="IGNORED")return@any false
    old.sender==sender&&old.body?.let(BankParser::normalize)==BankParser.normalize(s.body)&&
     (kotlin.math.abs(old.received-s.date)<=120000L||!allowAuto||
      (java.time.Instant.ofEpochMilli(old.received).atZone(java.time.ZoneId.systemDefault()).toLocalTime()==java.time.LocalTime.MIDNIGHT&&
@@ -86,7 +91,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
     parsed.transfer->"transfer pair"
     parsed.refund->"refund"
     parsed.fee!=null->"fee review"
-    parsed.reference==null&&s.channel!="NOTIFICATION"->"reference missing"
+    parsed.reference==null->"ready"
     else->"ready"
    }
    else->"review"
@@ -96,10 +101,10 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   if(allowAuto&&parsed is BankResult.Candidate&&parsed.transfer&&!possibleDuplicate){
    val updated=repo.bankSnapshot()
    val pair=pair(updated,event)
-   if(pair!=null&&pair.debit.account.currency==pair.credit.account.currency&&listOf(pair.debit,pair.credit).all{m->m.sender.auto&&m.event.reason!="possible duplicate"&&m.event.body?.let{b->updated.templates.any{it.id==BankParser.template(m.event.sender,b)&&it.auto}}==true}){
+   if(pair!=null&&listOf(pair.debit,pair.credit).all{m->m.sender.auto&&m.event.reason!="possible duplicate"&&m.parsed.fee==null}){
     confirmPair(pair,false)
    }
-  }else if(allowAuto&&parsed is BankResult.Candidate&&a!=null&&AutoDecisionPolicy.canPostClear(parsed,link?.auto==true,possibleDuplicate,s.channel=="NOTIFICATION"&&!s.deliveryKey.isNullOrBlank())){
+  }else if(allowAuto&&parsed is BankResult.Candidate&&a!=null&&AutoDecisionPolicy.canPostClear(parsed,link?.auto==true,possibleDuplicate,s.channel=="SMS"||s.channel=="NOTIFICATION"&&!s.deliveryKey.isNullOrBlank())){
    confirm(event,a,parsed.amount,parsed.income,parsed.merchant.ifBlank{"Bank transaction"},suggestedCategory(snap,event,parsed),false)
   }
   return AcceptOutcome.CAPTURED
@@ -140,6 +145,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   val entries=mutableListOf(Entry(UUID.randomUUID().toString(),d.account.id,if(same)c.account.id else null,if(same)Kind.TRANSFER.name else Kind.FX_OUT.name,d.account.currency,d.parsed.amount.minor,"Internal bank transfer","",d.event.received,d.event.id,groupId=group))
   if(!same)entries.add(Entry(UUID.randomUUID().toString(),c.account.id,null,Kind.FX_IN.name,c.account.currency,c.parsed.amount.minor,"Internal bank transfer","",c.event.received,c.event.id,groupId=group))
   d.parsed.fee?.let{entries.add(Entry(UUID.randomUUID().toString(),d.account.id,null,Kind.EXPENSE.name,d.account.currency,it.minor,"Bank transfer fee","Bank fees",d.event.received,d.event.id+":fee",groupId=group))}
+  c.parsed.fee?.let{entries.add(Entry(UUID.randomUUID().toString(),c.account.id,null,Kind.EXPENSE.name,c.account.currency,it.minor,"Bank transfer fee","Bank fees",c.event.received,c.event.id+":fee",groupId=group))}
   val templates=if(learn)listOf(d,c).map{BankTemplate(BankParser.template(it.event.sender,checkNotNull(it.event.body)),it.event.sender,"",true)}else emptyList()
   return bank.confirmTransfer(d.event.id,c.event.id,entries,outRef,inRef,templates,d.parsed.balance?.minor,c.parsed.balance?.minor)
  }

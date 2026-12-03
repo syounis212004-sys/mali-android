@@ -35,12 +35,16 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  var importPreview by mutableStateOf<SmsImport.Batch?>(null);private set
  var smsIssue by mutableStateOf("");private set
  var importProgress by mutableStateOf<Pair<Int,Int>?>(null);private set
+ private val stopImport=java.util.concurrent.atomic.AtomicBoolean(false)
+ var importScanning by mutableStateOf(false);private set
+ fun stopImportWork(){stopImport.set(true)}
  var importResult by mutableStateOf("");private set
  fun clearSmsIssue(){smsIssue=""}
  private fun smsFailure(e:Exception):String=when(e){
   is SecurityException->t("النظام يمنع قراءة الرسائل. تحقق من إذن SMS والإعدادات المقيّدة.","Android denied SMS access. Check SMS permission and restricted settings.")
   is java.time.format.DateTimeParseException->t("التاريخ غير صحيح. اختر فترة أو تاريخًا صالحًا.","Invalid date. Choose a valid date or period.")
   is IllegalArgumentException->t("تعذر قبول طلب قراءة الرسائل. جرّب فترة أقصر وتحقق من الإذن.","SMS query was rejected. Try a shorter period and check permission.")
+  is net.zetetic.database.sqlcipher.SQLiteException->t("تعذر حفظ العمليات في الخزنة المشفرة. البيانات غير المؤكدة لم تُحفظ.","Encrypted vault write failed. Uncommitted data was not saved.")
   is android.database.sqlite.SQLiteException->t("تعذر قراءة قاعدة الرسائل أو حفظها محليًا. أعد المحاولة بفترة أقصر.","Could not read or save SMS locally. Retry with a shorter period.")
   else->t("تعذر الوصول إلى صندوق الرسائل أو حفظ الدفعة. أعد فتح التطبيق وحاول مجددًا.","Unable to access inbox or save batch. Reopen the app and retry.")
  }
@@ -99,7 +103,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  fun clearMessage(){message=""}
  private fun id()=UUID.randomUUID().toString()
  private fun perform(block:suspend ()->Unit){
-  if(busy)return
+  if(busy){message=t("توجد عملية جارية؛ حاول بعد اكتمالها.","Another operation is running; try after it finishes.");return}
   busy=true;message=""
   viewModelScope.launch{
    try{block()}catch(e:CancellationException){throw e}catch(_:Exception){message=t("تعذر إكمال العملية. تحقق من البيانات أو كلمة المرور.","Operation failed. Check input or password.")}
@@ -169,7 +173,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  }
 
  fun lock(){
-  if(busy){locked=true;lockAfterWork=true;return}
+  if(busy){stopImport.set(true);locked=true;lockAfterWork=true;return}
   locked=true;resetOnlineUpdate();dismissUpdate();recoveryToken=null;snapshot=Snapshot();labHistory=emptyList();labResult=null;labKeys.clear();labIgnoredRules.clear();labBody="";labSender="";restorePreview=null;restoreSettings=null;message=""
   inboxKey=null;availableSenders=emptyList();importPreview=null;smsIssue="";importResult="";importProgress=null;db?.close();db=null;repo=null;configured=vault.configured()
  }
@@ -247,8 +251,8 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  fun removeSender(s:BankSender){if(!locked)perform{withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).removeSender(s.id)};refresh();syncInboxConfig()}}
  fun previewImport(date:String,endDate:String){
   if(locked)return
-  if(!smsEnabled||!SmsImport.canRead(getApplication())){smsIssue=t("فعّل قراءة الرسائل أولًا من الصلاحيات.","Enable SMS reading first.");return}
-  if(snapshot.senders.isEmpty()){smsIssue=t("أضف مرسلًا بنكيًا أولًا.","Add an approved sender first.");return}
+  if(!SmsImport.canRead(getApplication())){smsIssue=t("فعّل قراءة الرسائل أولًا من الصلاحيات.","Enable SMS reading first.");return}
+  if(snapshot.senders.none{it.enabled&&it.channel=="SMS"}){smsIssue=t("أضف مرسلًا بنكيًا أولًا.","Add an approved sender first.");return}
   perform{smsWork{
    importResult="";importPreview=null
    val start=SmsImport.parseDate(date);val end=SmsImport.parseDate(endDate)
@@ -257,7 +261,15 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    val from=start.atStartOfDay(zone).toInstant().toEpochMilli();val until=end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
    val approved=snapshot.senders.filter{it.enabled&&it.channel=="SMS"}.map{it.address}.toSet()
    val existing=snapshot.sms.map{it.id}.toHashSet()
-   importPreview=withContext(Dispatchers.IO){val batch=SmsImport.messages(getApplication(),approved,from,until);val fresh=batch.messages.filterNot{BankParser.eventId(it.sender,it.date,it.body) in existing};batch.copy(messages=fresh,duplicates=batch.messages.size-fresh.size)}
+   stopImport.set(false);importScanning=true
+   try{
+    importPreview=withContext(Dispatchers.IO){
+     val batch=SmsImport.messages(getApplication(),approved,from,until){if(stopImport.get())throw java.util.concurrent.CancellationException("Import stopped")}
+     val fresh=batch.messages.filterNot{BankParser.eventId(it.sender,it.date,it.body) in existing}
+     batch.copy(messages=fresh,duplicates=batch.messages.size-fresh.size)
+    }
+   }catch(e:CancellationException){if(!stopImport.get())throw e;importResult=t("أُلغي البحث؛ لم تسجل حركات.","Scan cancelled; nothing posted.")}
+   finally{importScanning=false}
   }}
  }
  fun previewPastedSms(sender:String,body:String,date:String){
@@ -274,22 +286,34 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    importPreview=SmsImport.Batch(listOf(IncomingSms(sender,timestamp,body.trim())),false,1,0,true)
   }}
  }
- fun cancelImport(){if(!busy)importPreview=null}
- fun applyImport(){val batch=importPreview?:return;if(!locked&&!batch.truncated)perform{smsWork{
-  var failures=0
+ fun cancelImport(){if(!busy)importPreview=null else stopImportWork()}
+ fun applyImport(reviewOnly:Boolean=false){val batch=importPreview?:return;if(!locked&&!batch.truncated)perform{smsWork{
+  stopImport.set(false)
+  var failures=batch.failed;var processed=0;var duplicates=batch.duplicates;var ignored=batch.skipped
   val previous=snapshot.sms.map{it.id}.toSet()
   importProgress=0 to batch.messages.size
   try{
    val engine=BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db)))
    withContext(Dispatchers.IO){
     for((i,sms) in batch.messages.withIndex()){
-     try{engine.accept(sms,allowAuto=!batch.manual)}catch(e:CancellationException){throw e}catch(_:Exception){failures++}
-     if(i%10==0||i==batch.messages.lastIndex)withContext(Dispatchers.Main){importProgress=(i+1) to batch.messages.size}
+     if(stopImport.get())break
+     try{when(engine.accept(sms,allowAuto=!batch.manual&&!reviewOnly)){
+      BankEngine.AcceptOutcome.DUPLICATE->duplicates++
+      BankEngine.AcceptOutcome.IGNORED->ignored++
+      BankEngine.AcceptOutcome.UNAPPROVED->failures++
+      BankEngine.AcceptOutcome.CAPTURED->Unit
+     }}catch(e:CancellationException){throw e}catch(_:Exception){failures++}
+     processed=i+1
+     if(i%10==0||i==batch.messages.lastIndex)withContext(Dispatchers.Main){importProgress=processed to batch.messages.size}
     }
    }
    refresh()
-   val added=snapshot.sms.filter{it.id !in previous};val captured=added.size
-   importResult=t("رسائل جديدة: $captured • تحتاج مراجعة: "+added.count{it.status=="REVIEW"}+" • مكررة: "+batch.duplicates+" • تعذر معالجتها: $failures","New messages: $captured • Needs review: "+added.count{it.status=="REVIEW"}+" • Duplicates: "+batch.duplicates+" • Failed: $failures")
+   val added=snapshot.sms.filter{it.id !in previous}
+   val posted=added.count{it.status=="POSTED"};val pending=added.count{it.status=="REVIEW"}
+   duplicates+=added.count{it.status=="DUPLICATE"}
+   val remaining=batch.messages.size-processed
+   importResult=t("مسجلة: $posted • استثناءات: $pending • مكررة: $duplicates • مستبعدة: $ignored • فشل: $failures • متبقية: $remaining","Posted: $posted • Exceptions: $pending • Duplicates: $duplicates • Excluded: $ignored • Failed: $failures • Remaining: $remaining")
+   if(remaining>0)importResult+=" • "+t("أعد استيراد الفترة لاستكمالها","Reimport the same range to resume")
    importPreview=null
    if(added.any{it.status=="REVIEW"})BankNotices.review(getApplication())
    if(failures>0)smsIssue=t("بعض الرسائل لم تُعالج. أعد استيراد الفترة نفسها؛ الحركات الموجودة لن تتكرر.","Some messages failed. Retry the same period; existing records are deduplicated.")

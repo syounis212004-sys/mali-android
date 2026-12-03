@@ -45,14 +45,26 @@ class BankRepository(private val db:MaliDatabase){
   true
  }
  suspend fun confirmTransfer(outId:String,inId:String,entries:List<Entry>,outReference:String,inReference:String,templates:List<BankTemplate>,debitBalance:Long?=null,creditBalance:Long?=null):Boolean=db.withTransaction{
-  require(outId!=inId&&entries.size in 1..3)
+  require(outId!=inId&&entries.size in 1..4)
+  val principal=entries.first()
+  val fxIn=entries.singleOrNull{it.kind=="FX_IN"}
+  require(principal.kind in setOf("TRANSFER","FX_OUT")&&principal.source==outId)
+  val dest=if(principal.kind=="TRANSFER"){require(fxIn==null&&principal.groupId==null);checkNotNull(principal.otherId)}else{
+   require(fxIn!=null&&fxIn.source==inId&&principal.currency!=fxIn.currency&&principal.groupId!=null&&principal.groupId==fxIn.groupId);fxIn.accountId
+  }
+  require(dest!=principal.accountId)
+  val fees=entries.filter{it.kind=="EXPENSE"}
+  require(entries.size==1+(if(fxIn==null)0 else 1)+fees.size&&fees.size<=2&&fees.map{it.accountId}.distinct().size==fees.size)
+  require(fees.all{f->f.minor>0&&f.groupId==principal.groupId&&((f.accountId==principal.accountId&&f.currency==principal.currency&&f.source==outId+":fee")||(f.accountId==dest&&f.currency==(fxIn?.currency?:principal.currency)&&f.source==inId+":fee"))})
   val events=dao.sms();val out=events.single{it.id==outId};val incoming=events.single{it.id==inId}
   if(out.status!="REVIEW"||incoming.status!="REVIEW")return@withTransaction false
-  if(events.any{it.status=="POSTED"&&it.referenceKey in setOf(outReference,inReference)})return@withTransaction false
+  if(events.any{it.status=="POSTED"&&it.referenceKey in setOf(outReference,inReference)}){
+   dao.updateSms(out.copy(reason="reference conflict"));dao.updateSms(incoming.copy(reason="reference conflict"));return@withTransaction false
+  }
   entries.forEach{check(ledger.post(it))}
   val outEntry=entries.first();val inEntry=entries.firstOrNull{it.kind=="FX_IN"}?:outEntry
   dao.updateSms(out.copy(status="POSTED",entryId=outEntry.id,referenceKey=outReference,reason=if(mismatch(outEntry.accountId,out.received,debitBalance))"balance mismatch" else ""))
-  dao.updateSms(incoming.copy(status="POSTED",entryId=inEntry.id,referenceKey=inReference,reason=if(mismatch(inEntry.otherId?:inEntry.accountId,incoming.received,creditBalance))"balance mismatch" else ""))
+  dao.updateSms(incoming.copy(status="POSTED",entryId=inEntry.id,referenceKey=inReference,reason=if(mismatch(inEntry.otherId?:inEntry.accountId,incoming.received,creditBalance,inEntry.id))"balance mismatch" else ""))
   templates.forEach{dao.putTemplate(it)}
   true
  }
@@ -66,11 +78,11 @@ class BankRepository(private val db:MaliDatabase){
   val entry=Entry(java.util.UUID.randomUUID().toString(),original.accountId,null,"REFUND",original.currency,amount,title.take(150),original.category,event.received,event.id,relatedId=original.id)
   check(ledger.post(entry));dao.updateSms(event.copy(status="POSTED",entryId=entry.id,referenceKey=referenceKey,reason=if(mismatch(entry.accountId,event.received,reportedBalance))"balance mismatch" else ""));true
  }
- private suspend fun mismatch(accountId:String,date:Long,reported:Long?):Boolean{
+ private suspend fun mismatch(accountId:String,date:Long,reported:Long?,includedEntryId:String?=null):Boolean{
   if(reported==null)return false
   val s=ledger.snapshot()
   val a=s.accounts.single{it.id==accountId}
-  val balance=app.mali.ledger.Ledger.balance(accountId,app.mali.money.Currency.valueOf(a.currency),s.activeEntries.filter{it.date<=date}.map{it.journal()})
+  val balance=app.mali.ledger.Ledger.balance(accountId,app.mali.money.Currency.valueOf(a.currency),s.activeEntries.filter{it.date<=date||it.id==includedEntryId}.map{it.journal()})
   return balance.minor!=reported
  }
  suspend fun ignore(id:String,rule:IgnoreRule?)=db.withTransaction{
