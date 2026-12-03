@@ -6,7 +6,6 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import app.mali.money.*
 import app.mali.ledger.*
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
-fun isEncryptedDatabaseFailure(e:Throwable):Boolean=e is net.zetetic.database.sqlcipher.SQLiteException
 @Entity(tableName="accounts")
 data class Account(@PrimaryKey val id:String,val name:String,val currency:String,val type:String)
 @Entity(tableName="entries",indices=[Index(value=["source"],unique=true),Index("accountId"),Index("date")])

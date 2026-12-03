@@ -45,7 +45,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   is java.time.format.DateTimeParseException->t("التاريخ غير صحيح. اختر فترة أو تاريخًا صالحًا.","Invalid date. Choose a valid date or period.")
   is IllegalArgumentException->t("تعذر قبول طلب قراءة الرسائل. جرّب فترة أقصر وتحقق من الإذن.","SMS query was rejected. Try a shorter period and check permission.")
   is android.database.sqlite.SQLiteException->t("تعذر قراءة قاعدة الرسائل أو حفظها محليًا. أعد المحاولة بفترة أقصر.","Could not read or save SMS locally. Retry with a shorter period.")
-  else->if(isEncryptedDatabaseFailure(e))t("تعذر حفظ العمليات في الخزنة المشفرة. أعد المحاولة.","Encrypted vault write failed. Retry.")else t("تعذر الوصول إلى صندوق الرسائل أو حفظ الدفعة. أعد فتح التطبيق وحاول مجددًا.","Unable to access inbox or save batch. Reopen the app and retry.")
+  else->t("تعذر الوصول إلى صندوق الرسائل أو حفظ الدفعة. أعد فتح التطبيق وحاول مجددًا.","Unable to access inbox or save batch. Reopen the app and retry.")
  }
  private suspend fun smsWork(block:suspend ()->Unit){
   smsIssue="";try{block()}catch(e:CancellationException){throw e}catch(e:Exception){smsIssue=smsFailure(e)}
