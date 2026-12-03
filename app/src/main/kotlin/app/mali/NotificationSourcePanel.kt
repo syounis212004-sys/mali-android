@@ -23,6 +23,9 @@ import kotlinx.coroutines.withContext
  Card(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text(vm.t("إشعارات البنوك","Bank notifications"),style=MaterialTheme.typography.titleMedium)
   Text(if(granted)vm.t("إذن النظام مفعّل؛ تحقق من أول إشعار مالي","System access granted; verify first financial notification")else vm.t("فعّل الوصول للإشعارات ثم اختر تطبيق البنك وحسابه.","Grant notification access, then choose your bank app and account."))
+  val diag=ctx.getSharedPreferences("display",0)
+  val dropped=remember(permissionTick,vm.snapshot.sms.size){diag.getInt("notificationCaptureFailures",0)+diag.getInt("smsCaptureFailures",0)}
+  if(dropped>0)Text(vm.t("تنبيه: تعذر التقاط بعض الأحداث (","Capture failures (")+dropped+"). "+vm.t("تحقق من سجل البنك واستورد الرسائل الفائتة.","Check your bank and import missed SMS."),color=MaterialTheme.colorScheme.error)
   Text(vm.t("لا تُحفظ إشعارات التطبيقات غير المختارة. قد تحتاج السماح بالإعدادات المقيّدة من معلومات التطبيق.","Unselected app notifications are not stored. Sideloaded installs may require allowing restricted settings in App info."),style=MaterialTheme.typography.bodySmall)
   if(!granted){
    OutlinedButton(onClick={ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(vm.t("فتح إذن الإشعارات","Open notification access"))}

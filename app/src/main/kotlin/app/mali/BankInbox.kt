@@ -14,6 +14,7 @@ import org.json.*
 /** Receiver owns only public encryption key and independently encrypted allowlist. */
 data class IncomingSms(val sender:String,val date:Long,val body:String,val channel:String="SMS",val deliveryKey:String?=null)
 data class NotificationApproval(val signer:String,val approvedAt:Long)
+class StaleBankEnvelope:Exception("Envelope belongs to another vault generation")
 class BankInbox(private val context:Context,private val namespace:String="bank-inbox-v1"){
  private val root=File(context.noBackupFilesDir,namespace).apply{mkdirs()}
  private val keyFile=AtomicFile(File(root,"keys"))
@@ -50,9 +51,11 @@ class BankInbox(private val context:Context,private val namespace:String="bank-i
    val pair=KeyPairGenerator.getInstance("RSA").apply{initialize(2048)}.generateKeyPair()
    val privateBytes=pair.private.encoded
    val enc=try{encrypt(SecretKeySpec(dbKey,"AES"),privateBytes,"mali-inbox-private-v1")}finally{privateBytes.fill(0)}
-   write(keyFile,JSONObject().put("public",encode(pair.public.encoded)).put("private",encode(enc)).toString().toByteArray())
+   write(keyFile,JSONObject().put("public",encode(pair.public.encoded)).put("private",encode(enc)).put("generation",UUID.randomUUID().toString()).put("legacy",false).toString().toByteArray())
   }
-  val raw=decrypt(SecretKeySpec(dbKey,"AES"),decode(keys().getString("private")),"mali-inbox-private-v1")
+  val current=keys()
+  if(!current.has("generation")){current.put("generation",UUID.randomUUID().toString()).put("legacy",true);write(keyFile,current.toString().toByteArray())}
+  val raw=decrypt(SecretKeySpec(dbKey,"AES"),decode(current.getString("private")),"mali-inbox-private-v1")
   try{KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(raw))}finally{raw.fill(0)}
  }
  fun configure(enabled:Boolean,senders:Set<String>,notifications:Map<String,NotificationApproval> = emptyMap()){synchronized(lock){
@@ -89,7 +92,7 @@ class BankInbox(private val context:Context,private val namespace:String="bank-i
   val publicKey=KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(decode(keys().getString("public"))))
   val secret=ByteArray(32).also(random::nextBytes)
   val id=UUID.randomUUID().toString()+if(s.channel=="NOTIFICATION")".env" else ".sms"
-  val plain=JSONObject().put("sender",s.sender).put("date",s.date).put("body",s.body).put("channel",s.channel).put("deliveryKey",s.deliveryKey?:JSONObject.NULL).toString().toByteArray()
+  val plain=JSONObject().put("sender",s.sender).put("date",s.date).put("body",s.body).put("channel",s.channel).put("deliveryKey",s.deliveryKey?:JSONObject.NULL).put("generation",keys().getString("generation")).toString().toByteArray()
   try{
    val wrap=Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");wrap.init(Cipher.ENCRYPT_MODE,publicKey,oaep)
    val encrypted=encrypt(SecretKeySpec(secret,"AES"),plain,id)
@@ -104,8 +107,18 @@ class BankInbox(private val context:Context,private val namespace:String="bank-i
   val wrap=Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");wrap.init(Cipher.DECRYPT_MODE,key,oaep)
   val secret=wrap.doFinal(bytes,0,256)
   val raw=try{decrypt(SecretKeySpec(secret,"AES"),bytes.copyOfRange(256,bytes.size),file.name)}finally{secret.fill(0)}
-  return try{val j=JSONObject(raw.toString(Charsets.UTF_8));IncomingSms(j.getString("sender"),j.getLong("date"),j.getString("body"),j.optString("channel","SMS"),if(j.isNull("deliveryKey"))null else j.getString("deliveryKey"))}finally{raw.fill(0)}
+  return try{val j=JSONObject(raw.toString(Charsets.UTF_8));val current=keys();val gen=j.optString("generation","")
+   if(gen!=current.getString("generation")&&!(gen.isEmpty()&&current.optBoolean("legacy",false)))throw StaleBankEnvelope()
+   IncomingSms(j.getString("sender"),j.getLong("date"),j.getString("body"),j.optString("channel","SMS"),if(j.isNull("deliveryKey"))null else j.getString("deliveryKey"))}finally{raw.fill(0)}
  }
+ fun beginReplacement(){synchronized(lock){
+  check(pending().isEmpty()){"Process pending captured events before replacing vault"}
+  configure(false,emptySet())
+ }}
+ fun rotateGeneration(){synchronized(lock){
+  val current=keys();current.put("generation",UUID.randomUUID().toString()).put("legacy",false)
+  write(keyFile,current.toString().toByteArray())
+ }}
  fun wipe(){synchronized(lock){check(root.deleteRecursively()||!root.exists())}}
  fun acknowledge(file:File){synchronized(lock){require(file.parentFile==queue);check(file.delete()||!file.exists())}}
 }

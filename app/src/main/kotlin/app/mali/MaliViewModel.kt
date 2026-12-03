@@ -44,9 +44,8 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   is SecurityException->t("النظام يمنع قراءة الرسائل. تحقق من إذن SMS والإعدادات المقيّدة.","Android denied SMS access. Check SMS permission and restricted settings.")
   is java.time.format.DateTimeParseException->t("التاريخ غير صحيح. اختر فترة أو تاريخًا صالحًا.","Invalid date. Choose a valid date or period.")
   is IllegalArgumentException->t("تعذر قبول طلب قراءة الرسائل. جرّب فترة أقصر وتحقق من الإذن.","SMS query was rejected. Try a shorter period and check permission.")
-  is net.zetetic.database.sqlcipher.SQLiteException->t("تعذر حفظ العمليات في الخزنة المشفرة. البيانات غير المؤكدة لم تُحفظ.","Encrypted vault write failed. Uncommitted data was not saved.")
   is android.database.sqlite.SQLiteException->t("تعذر قراءة قاعدة الرسائل أو حفظها محليًا. أعد المحاولة بفترة أقصر.","Could not read or save SMS locally. Retry with a shorter period.")
-  else->t("تعذر الوصول إلى صندوق الرسائل أو حفظ الدفعة. أعد فتح التطبيق وحاول مجددًا.","Unable to access inbox or save batch. Reopen the app and retry.")
+  else->if(isEncryptedDatabaseFailure(e))t("تعذر حفظ العمليات في الخزنة المشفرة. أعد المحاولة.","Encrypted vault write failed. Retry.")else t("تعذر الوصول إلى صندوق الرسائل أو حفظ الدفعة. أعد فتح التطبيق وحاول مجددًا.","Unable to access inbox or save batch. Reopen the app and retry.")
  }
  private suspend fun smsWork(block:suspend ()->Unit){
   smsIssue="";try{block()}catch(e:CancellationException){throw e}catch(e:Exception){smsIssue=smsFailure(e)}
@@ -361,7 +360,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    val bank=BankRepository(checkNotNull(db));val engine=BankEngine(checkNotNull(repo),bank)
    for(file in inbox.pending()){
     try{val item=inbox.read(file,key);if(item.channel=="SMS"&&!smsEnabled&&!force)continue
-     if(engine.accept(item)==BankEngine.AcceptOutcome.UNAPPROVED){failures++;continue};inbox.acknowledge(file)}catch(e:CancellationException){throw e}catch(_:Exception){failures++}
+     if(engine.accept(item)==BankEngine.AcceptOutcome.UNAPPROVED){failures++;continue};inbox.acknowledge(file)}catch(e:CancellationException){throw e}catch(_:StaleBankEnvelope){inbox.acknowledge(file);failures++}catch(_:Exception){failures++}
    }
    bank.expire(System.currentTimeMillis()-retentionDays.toLong()*86400000L)
   }
@@ -534,9 +533,12 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  fun restore(merge:Boolean=false){
   val preview=restorePreview?:return
   perform{
-   check(merge||withContext(Dispatchers.IO){inbox.pending().isEmpty()}){"Process pending captured events before replacing vault"}
+   if(!merge)withContext(Dispatchers.IO){inbox.beginReplacement()}
    val safe=preview.copy(senders=preview.senders.map{source->if(source.channel=="NOTIFICATION"&&(!merge||snapshot.senders.none{it.id==source.id}))source.copy(enabled=false)else source})
-   withContext(Dispatchers.IO){if(merge)checkNotNull(repo).merge(safe)else checkNotNull(repo).replace(safe)};restorePreview=null;if(!merge)restoreSettings?.let(::restorePortableSettings);restoreSettings=null;refresh();syncInboxConfig();message=t("تمت الاستعادة","Backup restored")}
+   try{
+    withContext(Dispatchers.IO){if(merge)checkNotNull(repo).merge(safe)else{checkNotNull(repo).replace(safe);inbox.rotateGeneration()}}
+   }catch(e:Exception){syncInboxConfig();throw e}
+   restorePreview=null;if(!merge)restoreSettings?.let(::restorePortableSettings);restoreSettings=null;refresh();syncInboxConfig();message=t("تمت الاستعادة","Backup restored")}
  }
  override fun onCleared(){db?.close();super.onCleared()}
 }
