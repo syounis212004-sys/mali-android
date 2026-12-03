@@ -6,9 +6,9 @@ data class BankSender(@PrimaryKey val id:String,val address:String,val accountId
  @ColumnInfo(defaultValue="0") val approvedAt:Long=0,@ColumnInfo(defaultValue="1") val enabled:Boolean=true)
 @Entity(tableName="bank_events",indices=[Index("received"),Index("referenceKey"),Index(value=["channel","deliveryKey"],unique=true),Index(value=["hmacKeyId","bodyHmac"])])
 data class BankEvent(@PrimaryKey val id:String,val sender:String,val body:String?,val received:Long,val status:String="REVIEW",val reason:String="",val entryId:String?=null,val referenceKey:String?=null,
- @ColumnInfo(defaultValue="'SMS'") val channel:String="SMS",val deliveryKey:String?=null,val bodyHmac:String?=null,val hmacKeyId:String?=null)
+ @ColumnInfo(defaultValue="'SMS'") val channel:String="SMS",val deliveryKey:String?=null,val bodyHmac:String?=null,val hmacKeyId:String?=null,val patternKey:String?=null,val merchantKey:String?=null)
 @Entity(tableName="bank_templates")
-data class BankTemplate(@PrimaryKey val id:String,val sender:String,val category:String,val auto:Boolean=false)
+data class BankTemplate(@PrimaryKey val id:String,val sender:String,val category:String,val auto:Boolean=false,@ColumnInfo(defaultValue="0") val blocked:Boolean=false)
 class BankRepository(private val db:MaliDatabase){
  private val dao=db.dao()
  private val ledger=JournalRepository(db)

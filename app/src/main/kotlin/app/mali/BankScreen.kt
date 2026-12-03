@@ -42,10 +42,12 @@ import java.math.BigDecimal
  var endDate by rememberSaveable{mutableStateOf(LocalDate.now().toString())}
  var custom by rememberSaveable{mutableStateOf(false)}
  var period by rememberSaveable{mutableStateOf("30")}
- var section by rememberSaveable{mutableStateOf(if(vm.snapshot.senders.isEmpty())"SETUP" else "IMPORT")}
+ var section by rememberSaveable{mutableStateOf("IMPORT")}
+ LaunchedEffect(vm.bankReviewRequest){if(vm.bankReviewRequest>0)section="REVIEW"}
  var reviewOnly by remember{mutableStateOf(false)}
  var reviewSearch by remember{mutableStateOf("")}
  var reviewReason by remember{mutableStateOf("")}
+ var groupBinding by remember{mutableStateOf<List<BankEvent>?>(null)}
  var paste by remember{mutableStateOf(false)}
  var senderSearch by remember{mutableStateOf("")}
  var history by rememberSaveable{mutableStateOf(false)}
@@ -142,6 +144,15 @@ import java.math.BigDecimal
     reviews.map{it.reason}.distinct().forEach{reason->FilterChip(reviewReason==reason,{reviewReason=reason},{Text(reasonLabel(vm,reason))},modifier=Modifier.heightIn(min=48.dp))}
    }
   }
+  val groups=reviews.filter{it.reason=="account"}.mapNotNull{e->(e.body?.let(BankParser::parse) as? BankResult.Candidate)?.let{p->Triple(e, p.amount.currency.name,p.suffix)}}.groupBy{(e,c,s)->listOf(e.sender,e.channel,c,s.orEmpty())}.values.filter{it.size>1}
+  items(groups,key={g->"group:"+g.first().first.id}){group->
+   val source=group.first().first
+   Card(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    Text(vm.t("ربط حساب لمجموعة عمليات","Link account for a group"),style=MaterialTheme.typography.titleMedium)
+    Text((vm.snapshot.senders.firstOrNull{it.address.equals(source.sender,true)}?.packageName?:source.sender)+" • "+group.first().second+" • "+group.size)
+    Button(onClick={groupBinding=group.map{it.first}},enabled=!vm.busy,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(vm.t("ربط الحساب ومعالجة المجموعة","Link account and process group"))}
+   }}
+  }
   items(reviews.filter{(reviewReason.isEmpty()||it.reason==reviewReason)&&(reviewSearch.isBlank()||it.sender.contains(reviewSearch,true)||!vm.hidden&&it.body?.contains(reviewSearch,true)==true)}.sortedBy{it.received},key={it.id}){e->
    val p=remember(e.body){e.body?.let(BankParser::parse) as? BankResult.Candidate}
    Surface(shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface){Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -165,6 +176,15 @@ import java.math.BigDecimal
   }
   }
   }
+ }
+ groupBinding?.let{group->
+  val p=group.firstOrNull()?.body?.let(BankParser::parse) as? BankResult.Candidate
+  var account by remember(group){mutableStateOf(vm.snapshot.accounts.filter{it.currency==p?.amount?.currency?.name}.singleOrNull()?.id.orEmpty())}
+  AlertDialog(onDismissRequest={groupBinding=null},title={Text(vm.t("ربط المجموعة","Link group"))},text={Column(Modifier.verticalScroll(rememberScrollState())){
+   Text(vm.t("اختر حسابًا مطابقًا. تُسجّل العمليات الواضحة فقط.","Choose a matching account. Only clear transactions will be posted."))
+   vm.snapshot.accounts.filter{it.currency==p?.amount?.currency?.name}.forEach{a->Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable{account=a.id},verticalAlignment=Alignment.CenterVertically){RadioButton(account==a.id,onClick=null);Text(a.name+" • "+a.currency)}}
+   if(vm.snapshot.accounts.none{it.currency==p?.amount?.currency?.name})Text(vm.t("أنشئ حسابًا بهذه العملة أولًا.","Create an account with this currency first."))
+  }},confirmButton={TextButton(onClick={vm.bindExceptionGroup(group.map{it.id}.toSet(),account){groupBinding=null}},enabled=account.isNotBlank()&&!vm.busy){Text(vm.t("ربط ومعالجة","Link and process"))}},dismissButton={TextButton(onClick={groupBinding=null}){Text(vm.t("إلغاء","Cancel"))}})
  }
  if(paste)PasteSmsDialog(vm){paste=false}
  if(adding)SenderDialog(vm,senderEditor){adding=false}
@@ -194,18 +214,19 @@ import java.math.BigDecimal
  "refund"->vm.t("استرداد يحتاج ربطًا بالمصروف","Refund needs original expense")
  "possible duplicate"->vm.t("تكرار محتمل","Possible duplicate")
  "reference conflict"->vm.t("تعارض مرجع العملية","Conflicting reference")
+ "pattern paused"->vm.t("نمط معلّق بعد تصحيح سابق","Pattern paused after correction")
  else->vm.t("الحقول أو نوع العملية غير مؤكدة","Uncertain fields or transaction type")
 }
 @Composable private fun SenderDialog(vm:MaliViewModel,s:BankSender?,close:()->Unit){
  val existing=s!=null&&vm.snapshot.senders.any{it.id==s.id}
- var address by remember{mutableStateOf(s?.address.orEmpty())};var account by remember{mutableStateOf(s?.accountId.orEmpty())};var suffix by remember{mutableStateOf(s?.suffix.orEmpty())};var auto by remember{mutableStateOf(s?.auto?:true)}
+ var address by remember{mutableStateOf(s?.address.orEmpty())};var account by remember{mutableStateOf(s?.accountId.orEmpty())};var suffix by remember{mutableStateOf(s?.suffix.orEmpty())};var auto by remember{mutableStateOf(s?.auto?:false)}
  AlertDialog(onDismissRequest=close,title={Text(vm.t("ربط مرسل بنكي","Link bank sender"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
   OutlinedTextField(address,{address=it.take(100)},label={Text(vm.t("الاسم أو الرقم كما يظهر","Exact sender name or number"))},enabled=!existing,singleLine=true,modifier=Modifier.testTag("senderAddress"))
   Text(vm.t("الحساب المرتبط (اختياري)","Linked account (optional)"))
-  Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){FilterChip(account.isBlank(),{account=""},{Text(vm.t("لاحقًا","Later"))});vm.snapshot.accounts.forEach{a->FilterChip(account==a.id,{account=a.id},{Text(a.name+" "+a.currency)})}}
+  Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){FilterChip(account.isBlank(),{account=""},{Text(vm.t("لاحقًا","Later"))});vm.snapshot.accounts.forEach{a->FilterChip(account==a.id,{account=a.id;if(!existing)auto=true},{Text(a.name+" "+a.currency)})}}
   OutlinedTextField(suffix,{suffix=it.filter(Char::isDigit).take(4)},label={Text(vm.t("آخر 4 أرقام (اختياري)","Last 4 digits (optional)"))},enabled=!existing,singleLine=true)
   Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("تسجيل العمليات الواضحة تلقائيًا","Auto-post clear transactions"),modifier=Modifier.weight(1f));Switch(auto,{auto=it},modifier=Modifier.testTag("senderAuto"))}
- }},confirmButton={TextButton(onClick={vm.saveSender(address,account.ifBlank{null},suffix,auto);close()},enabled=address.isNotBlank()&&(suffix.isBlank()||suffix.length==4)&&!vm.busy){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
+ }},confirmButton={TextButton(onClick={vm.saveSender(address,account.ifBlank{null},suffix,auto,if(existing)s?.id else null,onSaved=close)},enabled=address.isNotBlank()&&(suffix.isBlank()||suffix.length==4)&&!vm.busy){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
 }
 @Composable private fun ReviewDialog(vm:MaliViewModel,e:BankEvent,createAccount:()->Unit,close:()->Unit){
  val parsed=remember(e){e.body?.let(BankParser::parse) as? BankResult.Candidate}
@@ -214,7 +235,9 @@ import java.math.BigDecimal
  var amount by remember{mutableStateOf(parsed?.amount?.let{BigDecimal.valueOf(it.minor,it.currency.scale).toPlainString()}.orEmpty())}
  var income by remember{mutableStateOf(parsed?.income?:false)}
  var title by remember{mutableStateOf(parsed?.merchant?.ifBlank{e.sender}?:e.sender)}
- var category by remember{mutableStateOf(BankEngine.suggestedCategory(vm.snapshot,e,parsed))}
+ var category by remember{mutableStateOf("")}
+ var categoryEdited by remember{mutableStateOf(false)}
+ LaunchedEffect(e.id){val suggested=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){BankEngine.suggestedCategory(vm.snapshot,e,parsed)};if(!categoryEdited)category=suggested}
  var learn by remember{mutableStateOf(false)}
  var reveal by remember{mutableStateOf(false)}
  var opening by remember{mutableStateOf(false)}
@@ -225,13 +248,13 @@ import java.math.BigDecimal
   if(e.reason=="possible duplicate")Text(vm.t("قد تكون الحركة مكررة. تحقق من السجل قبل التأكيد.","Possible duplicate. Check the ledger before confirming."),color=MaterialTheme.colorScheme.error)
   if(!vm.hidden&&reveal)Text(e.body.orEmpty(),style=MaterialTheme.typography.bodySmall)
   TextButton(onClick={reveal=!reveal},enabled=!vm.hidden){Text(if(reveal)vm.t("إخفاء النص","Hide text")else vm.t("عرض نص الرسالة","Show SMS text"))}
-  if(vm.hidden){Text(vm.t("الأرقام مخفية. أظهر المبالغ من زر العين قبل المراجعة.","Amounts are hidden. Use the eye button before reviewing."));return@Column}
+  if(vm.hidden){Text(vm.t("الأرقام مخفية.","Amounts are hidden."));OutlinedButton(onClick=vm::toggleHidden,modifier=Modifier.fillMaxWidth()){Text(vm.t("إظهار المبالغ","Show amounts"))};return@Column}
   Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){vm.snapshot.accounts.filter{parsed==null||it.currency==parsed.amount.currency.name}.forEach{x->FilterChip(account==x.id,{account=x.id;opening=false},{Text(x.name+" "+x.currency)})}}
   if(parsed!=null&&linked==null)TextButton(onClick=createAccount){Text(vm.t("إنشاء حساب مقترح من الرسالة","Create suggested account from SMS"))}
   Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){FilterChip(!income,{income=false},{Text(vm.t("مصروف","Expense"))});FilterChip(income,{income=true},{Text(vm.t("دخل","Income"))})}
   OutlinedTextField(amount,{amount=it.take(40)},label={Text(vm.t("المبلغ ","Amount ")+a.currency)},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true)
   OutlinedTextField(title,{title=it.take(150)},label={Text(vm.t("الوصف","Description"))},singleLine=true)
-  OutlinedTextField(category,{category=it.take(100)},label={Text(vm.t("التصنيف","Category"))},singleLine=true)
+  OutlinedTextField(category,{categoryEdited=true;category=it.take(100)},label={Text(vm.t("التصنيف","Category"))},singleLine=true)
   parsed?.balance?.let{b->
    Text(vm.t("رصيد الرسالة: ","Bank-reported balance: ")+b.format())
    Text(vm.t("رصيد الدفتر الحالي: ","Current ledger balance: ")+vm.snapshot.balance(a).format(),style=MaterialTheme.typography.bodySmall)
@@ -241,7 +264,7 @@ import java.math.BigDecimal
   parsed?.fee?.let{Text(vm.t("عمولة منفصلة عند تأكيد المبلغ: ","Separate fee when amount confirmed: ")+it.format())}
   Row(verticalAlignment=Alignment.CenterVertically){Text(vm.t("تعلم التصنيف","Learn category"),modifier=Modifier.weight(1f));Checkbox(learn,{learn=it},enabled=parsed!=null)}
   TextButton(onClick={vm.ignoreBank(e,true);close()}){Text(vm.t("تجاهل وتعلّم النمط","Ignore and learn pattern"))}
- }},confirmButton={TextButton(onClick={vm.confirmBank(e,a,amount,income,title,category,learn,opening);close()},enabled=!vm.hidden&&validAmount&&title.isNotBlank()&&!vm.busy&&(parsed==null||a.currency==parsed.amount.currency.name)){Text(vm.t("تأكيد الحركة","Confirm transaction"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
+ }},confirmButton={TextButton(onClick={vm.confirmBank(e,a,amount,income,title,category,learn,opening,onSaved=close)},enabled=!vm.hidden&&validAmount&&title.isNotBlank()&&!vm.busy&&(parsed==null||a.currency==parsed.amount.currency.name)){Text(vm.t("تأكيد الحركة","Confirm transaction"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
 }
 
 @Composable private fun CreateBankAccountDialog(vm:MaliViewModel,e:BankEvent,close:()->Unit){
@@ -257,7 +280,7 @@ import java.math.BigDecimal
 }
 @Composable private fun TransferReview(vm:MaliViewModel,e:BankEvent,close:()->Unit){
  val parsed=e.body?.let(BankParser::parse) as? BankResult.Candidate?:return
- val pair=BankEngine.pair(vm.snapshot,e)
+ val pair=remember(vm.snapshot,e.id){BankEngine.pair(vm.snapshot,e)}
  val mapped=BankEngine.mapping(vm.snapshot,e.sender,parsed,e.channel)
  val accounts=vm.snapshot.accounts.filter{it.currency==parsed.amount.currency.name}
  var learn by remember{mutableStateOf(false)}

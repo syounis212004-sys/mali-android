@@ -140,6 +140,9 @@ abstract class MaliDatabase:RoomDatabase(){
     db.execSQL("ALTER TABLE bank_events ADD COLUMN bodyHmac TEXT")
     db.execSQL("ALTER TABLE bank_events ADD COLUMN hmacKeyId TEXT")
     db.execSQL("CREATE INDEX index_bank_events_hmacKeyId_bodyHmac ON bank_events(hmacKeyId,bodyHmac)")
+    db.execSQL("ALTER TABLE bank_events ADD COLUMN patternKey TEXT")
+    db.execSQL("ALTER TABLE bank_events ADD COLUMN merchantKey TEXT")
+    db.execSQL("ALTER TABLE bank_templates ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0")
     db.execSQL("CREATE TABLE dedup_keys (id TEXT NOT NULL PRIMARY KEY, secret TEXT NOT NULL)")
    }
   }
@@ -197,7 +200,7 @@ class JournalRepository(private val db:MaliDatabase){
     }
     require(final.entryId==null||combinedEntries.any{it.id==final.entryId}){"Backup evidence missing entry"}
     val digest=if(final.bodyHmac!=null)final else if(previous.bodyHmac!=null)previous else incoming
-    events[incoming.id]=final.copy(body=if(previous.body==null||incoming.body==null)null else final.body,deliveryKey=previous.deliveryKey?:incoming.deliveryKey,bodyHmac=digest.bodyHmac,hmacKeyId=digest.hmacKeyId)
+    events[incoming.id]=final.copy(body=if(previous.body==null||incoming.body==null)null else final.body,deliveryKey=previous.deliveryKey?:incoming.deliveryKey,bodyHmac=digest.bodyHmac,hmacKeyId=digest.hmacKeyId,patternKey=previous.patternKey?:incoming.patternKey,merchantKey=previous.merchantKey?:incoming.merchantKey)
    }
   }
   replace(Snapshot(combine(old.accounts,s.accounts){it.id},combinedEntries,combine(old.budgets,s.budgets){it.id},combine(old.rules,s.rules){it.id},combine(old.senders,s.senders){it.id},events.values.toList(),combine(old.templates,s.templates){it.id},combine(old.categories,s.categories){it.id},combine(old.rates,s.rates){it.id},combine(old.quick,s.quick){it.id},combine(old.splits,s.splits){it.id},combine(old.revisions,s.revisions){it.id},combine(old.plans,s.plans){it.id},combine(old.planPayments,s.planPayments){it.id},combine(old.budgetPolicies,s.budgetPolicies){it.id},combine(old.receipts,s.receipts){it.id},combinedKeys))

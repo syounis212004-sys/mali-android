@@ -75,6 +75,8 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  var currencyCode by mutableStateOf(prefs.getBoolean("currencyCode",false));private set
  var homeOrder by mutableStateOf(prefs.getString("homeOrder","balances,accounts,activity,privacy")?:"balances,accounts,activity,privacy");private set
  var shortcut by mutableStateOf("");private set
+ var bankReviewRequest by mutableIntStateOf(0);private set
+ fun openBankReviews(){bankReviewRequest++}
  var message by mutableStateOf("");private set
  var labResult by mutableStateOf<ParseResult?>(null);private set
  var labHistory by mutableStateOf<List<ParseResult.Candidate>>(emptyList());private set
@@ -209,12 +211,39 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   perform{smsEnabled=enabled;prefs.edit().putBoolean("smsEnabled",enabled).apply();syncInboxConfig();if(enabled)drainInboxInternal()}
  }
  fun loadSenders(){if(!locked)perform{smsWork{availableSenders=withContext(Dispatchers.IO){SmsImport.senders(getApplication())};if(availableSenders.isEmpty())smsIssue=t("لم يرجع النظام أسماء مرسلين. يمكنك إدخال الاسم يدويًا.","Android returned no senders. Enter the sender manually.")}}}
- fun saveSender(address:String,accountId:String?,suffix:String,auto:Boolean){
+ fun saveSender(address:String,accountId:String?,suffix:String,auto:Boolean,editingId:String?=null,onSaved:()->Unit={}){
   if(locked)return
   perform{
    val normalized=BankParser.sender(address);require(normalized.length in 1..90&&(suffix.isBlank()||suffix.matches(Regex("[0-9]{4}"))))
-   withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).sender(BankSender(normalized+if(suffix.isBlank())"" else "#"+suffix,address.trim(),accountId,suffix.ifBlank{null},auto))}
-   refresh();syncInboxConfig()
+   val mappingId=editingId?:BankParser.eventId(normalized,0,(accountId.orEmpty()+":"+suffix))
+   withContext(Dispatchers.IO){
+    val bank=BankRepository(checkNotNull(db))
+    bank.sender(BankSender(mappingId,address.trim(),accountId,suffix.ifBlank{null},auto))
+    val engine=BankEngine(checkNotNull(repo),bank)
+    snapshot.sms.filter{it.status=="REVIEW"&&it.reason=="account"&&it.channel=="SMS"&&it.sender==normalized}.sortedBy{it.received}.forEach{engine.retryMapped(it)}
+   }
+   refresh();syncInboxConfig();onSaved()
+  }
+ }
+ fun bindExceptionGroup(eventIds:Set<String>,accountId:String,onSaved:()->Unit={}){
+  if(locked||busy||eventIds.isEmpty())return
+  perform{
+   val group=snapshot.sms.filter{it.id in eventIds&&it.status=="REVIEW"&&it.reason=="account"}
+   require(group.size==eventIds.size)
+   val first=group.first()
+   val parsed=first.body?.let(BankParser::parse) as? BankResult.Candidate?:error("Missing transaction")
+   val account=snapshot.accounts.single{it.id==accountId&&it.currency==parsed.amount.currency.name}
+   require(group.all{e->e.sender==first.sender&&e.channel==first.channel&&(e.body?.let(BankParser::parse) as? BankResult.Candidate)?.let{it.amount.currency==parsed.amount.currency&&it.suffix==parsed.suffix}==true})
+   val source=snapshot.senders.first{it.enabled&&it.channel==first.channel&&BankParser.sender(it.address)==first.sender}
+   val existing=snapshot.senders.filter{it.enabled&&it.channel==first.channel&&BankParser.sender(it.address)==first.sender&&it.suffix==parsed.suffix&&snapshot.accounts.any{a->a.id==it.accountId&&a.currency==account.currency}}
+   require(existing.isEmpty()||existing.all{it.accountId==account.id}){"A different account is already linked"}
+   val link=source.copy(id=existing.singleOrNull()?.id?:BankParser.eventId(source.address,0,account.id+":"+parsed.suffix.orEmpty()),accountId=account.id,suffix=parsed.suffix,auto=true)
+   val done=withContext(Dispatchers.IO){
+    val bank=BankRepository(checkNotNull(db));bank.sender(link)
+    val engine=BankEngine(checkNotNull(repo),bank)
+    group.sortedBy{it.received}.count{engine.retryMapped(it)}
+   }
+   refresh();syncInboxConfig();message=t("سُجلت "+done+" من "+group.size+" حركة؛ بقيت الحالات غير المحسومة.","Posted "+done+" of "+group.size+"; ambiguous cases remain.");onSaved()
   }
  }
  fun createBankAccount(e:BankEvent,name:String,type:String){
@@ -228,8 +257,12 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    val mapping=if(e.channel=="NOTIFICATION"){
     val source=snapshot.senders.first{it.channel=="NOTIFICATION"&&BankParser.sender(it.address)==e.sender}
     source.copy(id=BankParser.eventId(source.address,0,a.id+":"+suffix.orEmpty()),accountId=a.id,suffix=suffix)
-   }else BankSender(normalized+if(suffix==null)"" else "#"+suffix,sender,a.id,suffix,false)
-   withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).createMappedAccount(a,mapping)}
+   }else BankSender(BankParser.eventId(normalized,0,a.id+":"+suffix.orEmpty()),sender,a.id,suffix,true)
+   withContext(Dispatchers.IO){
+    val bank=BankRepository(checkNotNull(db));bank.createMappedAccount(a,mapping)
+    val engine=BankEngine(checkNotNull(repo),bank)
+    snapshot.sms.filter{it.status=="REVIEW"&&it.reason=="account"&&it.sender==e.sender&&it.channel==e.channel}.sortedBy{it.received}.forEach{engine.retryMapped(it)}
+   }
    refresh();syncInboxConfig()
   }
  }
@@ -336,12 +369,13 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  }
  fun syncSms(){if(locked||!smsEnabled&&snapshot.senders.none{it.enabled&&it.channel=="NOTIFICATION"})return;if(busy){pendingInboxDrain=true;return};perform{drainInboxInternal()}}
  fun processCapturedSms(){if(!locked&&!busy)perform{drainInboxInternal(true)}}
- fun confirmBank(e:BankEvent,account:Account,amount:String,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false){
+ fun confirmBank(e:BankEvent,account:Account,amount:String,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false,onSaved:()->Unit={}){
   if(locked)return
   perform{
    val value=Money.parse(amount,Currency.valueOf(account.currency))
    val posted=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirm(e,account,value,income,title,category,learn,opening)}
    refresh();message=if(posted)t("تم تسجيل الحركة","Transaction posted")else t("مرجع مكرر أو متعارض — لم تسجل حركة","Duplicate or conflicting reference — no transaction posted")
+   if(posted||snapshot.sms.none{it.id==e.id&&it.status=="REVIEW"})onSaved()
   }
  }
  fun ignoreBank(e:BankEvent,learn:Boolean){if(!locked)perform{

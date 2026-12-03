@@ -86,7 +86,9 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
      (java.time.Instant.ofEpochMilli(old.received).atZone(java.time.ZoneId.systemDefault()).toLocalTime()==java.time.LocalTime.MIDNIGHT&&
       java.time.Instant.ofEpochMilli(old.received).atZone(java.time.ZoneId.systemDefault()).toLocalDate()==java.time.Instant.ofEpochMilli(s.date).atZone(java.time.ZoneId.systemDefault()).toLocalDate()))
   }
+  val blocked=snap.templates.any{it.id==templateKey&&it.blocked}
   val reason=when{
+   blocked->"pattern paused"
    possibleDuplicate->"possible duplicate"
    parsed is BankResult.Review->parsed.reason
    parsed is BankResult.Candidate->when{
@@ -99,18 +101,30 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
    }
    else->"review"
   }
-  val event=BankEvent(key,sender,s.body,s.date,reason=reason,channel=s.channel,deliveryKey=s.deliveryKey,bodyHmac=digests[active.id],hmacKeyId=active.id)
+  val event=BankEvent(key,sender,s.body,s.date,reason=reason,channel=s.channel,deliveryKey=s.deliveryKey,bodyHmac=digests[active.id],hmacKeyId=active.id,patternKey=templateKey,merchantKey=candidate?.merchant?.takeIf{it.isNotBlank()}?.let{BankParser.merchantKey(sender,it,candidate.amount.currency)})
   if(!bank.capture(event))return AcceptOutcome.DUPLICATE
-  if(allowAuto&&parsed is BankResult.Candidate&&parsed.transfer&&!possibleDuplicate){
+  if(allowAuto&&!blocked&&parsed is BankResult.Candidate&&parsed.transfer&&!possibleDuplicate){
    val updated=repo.bankSnapshot()
    val pair=pair(updated,event)
-   if(pair!=null&&listOf(pair.debit,pair.credit).all{m->m.sender.auto&&m.event.reason!="possible duplicate"&&m.parsed.fee==null}){
+   if(pair!=null&&listOf(pair.debit,pair.credit).all{m->m.sender.auto&&m.event.reason !in setOf("possible duplicate","pattern paused")&&m.parsed.fee==null}){
     confirmPair(pair,false)
    }
-  }else if(allowAuto&&parsed is BankResult.Candidate&&a!=null&&AutoDecisionPolicy.canPostClear(parsed,link?.auto==true,possibleDuplicate,s.channel=="SMS"||s.channel=="NOTIFICATION"&&!s.deliveryKey.isNullOrBlank())){
+  }else if(allowAuto&&!blocked&&parsed is BankResult.Candidate&&a!=null&&AutoDecisionPolicy.canPostClear(parsed,link?.auto==true,possibleDuplicate,s.channel=="SMS"||s.channel=="NOTIFICATION"&&!s.deliveryKey.isNullOrBlank())){
    confirm(event,a,parsed.amount,parsed.income,parsed.merchant.ifBlank{"Bank transaction"},suggestedCategory(snap,event,parsed),false)
   }
   return AcceptOutcome.CAPTURED
+ }
+ /** Re-evaluate a previously unmapped event after an explicit source/account binding. */
+ suspend fun retryMapped(e:BankEvent):Boolean{
+  val snap=repo.bankSnapshot()
+  val event=snap.sms.singleOrNull{it.id==e.id&&it.status=="REVIEW"&&it.reason=="account"}?:return false
+  val m=mapped(snap,event)?:return false
+  val p=m.parsed
+  if(!m.sender.auto||p.transfer||p.refund||p.fee!=null||snap.templates.any{it.id==event.patternKey&&it.blocked})return false
+  val ambiguous=snap.entries.any{it.accountId==m.account.id&&it.currency==p.amount.currency.name&&it.minor==p.amount.minor&&it.kind==(if(p.income)"INCOME" else "EXPENSE")&&kotlin.math.abs(it.date-event.received)<=600000L&&p.reference==null}||
+   snap.sms.any{other->other.id!=event.id&&other.status=="REVIEW"&&kotlin.math.abs(other.received-event.received)<=600000L&&mapped(snap,other)?.let{it.account.id==m.account.id&&it.parsed.amount==p.amount&&it.parsed.income==p.income&&(p.reference==null||it.parsed.reference==null)}==true}
+  if(ambiguous)return false
+  return confirm(event,m.account,p.amount,p.income,p.merchant.ifBlank{"Bank transaction"},suggestedCategory(snap,event,p),false)
  }
  suspend fun confirm(e:BankEvent,a:Account,amount:Money,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false,externalTransfer:Boolean=false):Boolean{
   require(amount.currency.name==a.currency&&amount.minor>0)

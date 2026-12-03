@@ -81,7 +81,14 @@ class LedgerExtras(private val db:MaliDatabase){
  suspend fun edit(entryId:String,title:String,minor:Long,category:String,notes:String)=db.withTransaction{
   val s=repo.snapshot();val e=s.activeEntries.single{it.id==entryId};require(minor==e.minor||canChangeAmount(s,e));require(title.isNotBlank()&&title.length<=150&&category.length<=100&&notes.length<=1000)
   revise(e,e.copy(title=title,minor=minor,category=category,notes=notes),"EDIT",s)
-  s.sms.filter{it.entryId==e.id}.forEach{event->dao.updateSms(event.copy(reason="corrected"));if(minor!=e.minor)s.templates.filter{it.sender==event.sender&&it.auto}.forEach{dao.putTemplate(it.copy(auto=false))}}
+  s.sms.filter{it.entryId==e.id}.forEach{event->
+   dao.updateSms(event.copy(reason="corrected"))
+   if(minor!=e.minor){
+    event.patternKey?.let{key->val prior=s.templates.firstOrNull{it.id==key};dao.putTemplate(BankTemplate(key,event.sender,prior?.category.orEmpty(),false,true))}
+    s.templates.filter{it.sender==event.sender&&it.auto}.forEach{dao.putTemplate(it.copy(auto=false))}
+   }
+   if(category!=e.category&&category.isNotBlank())event.merchantKey?.let{key->dao.putTemplate(BankTemplate(key,event.sender,category,false))}
+  }
  }
  suspend fun trash(entryId:String)=db.withTransaction{val s=repo.snapshot();val e=s.activeEntries.single{it.id==entryId};editable(s,e);revise(e,e.copy(deletedAt=System.currentTimeMillis()),"TRASH",s)}
  suspend fun restore(entryId:String)=db.withTransaction{val s=repo.snapshot();val e=s.entries.single{it.id==entryId};require(e.deletedAt!=null);editable(s,e);revise(e,e.copy(deletedAt=null),"RESTORE",s)}
