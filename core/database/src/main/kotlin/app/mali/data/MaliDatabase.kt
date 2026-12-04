@@ -228,7 +228,7 @@ class JournalRepository(private val db:MaliDatabase){
   fun validateBudget(b:Budget){require(b.minor>0&&b.category.length in 1..100);Currency.valueOf(b.currency)}
   fun validateTotals(accounts:List<Account>,entries:List<Entry>){
    val js=entries.filter{it.deletedAt==null}.map{it.journal()}
-   accounts.forEach{Ledger.balance(it.id,Currency.valueOf(it.currency),js)}
+   accounts.forEach{a->val b=Ledger.balance(a.id,Currency.valueOf(a.currency),js);if(a.id.startsWith("person-debt:")){require(a.type=="DEBT");require(if(a.id.endsWith(":R"))b.minor>=0L else a.id.endsWith(":P")&&b.minor<=0L)}}
    Currency.entries.forEach{c->listOf(Kind.INCOME,Kind.EXPENSE,Kind.UNCLASSIFIED_IN,Kind.UNCLASSIFIED_OUT,Kind.BALANCE_ADJUSTMENT).forEach{Ledger.total(it,c,js)}}
    Currency.entries.forEach{c->accounts.filter{it.currency==c.name}.fold(Money(c,0)){sum,a->sum+Ledger.balance(a.id,c,js)}}
   }

@@ -53,9 +53,10 @@ import java.math.BigInteger
   if(loading)item{LinearProgressIndicator(Modifier.fillMaxWidth());Text(vm.t("حساب التقرير…","Calculating report…"))}else if(report==null)item{Text(vm.t("تحقق من تواريخ الفترتين","Check the date ranges"),color=MaterialTheme.colorScheme.error)}
   report?.let{r->
    item{Surface(shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.primaryContainer){Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-    Text(vm.t("صافي التدفق","Net flow"),style=MaterialTheme.typography.titleMedium)
+    Text(vm.t("صافي الدخل والإنفاق المؤكد","Net confirmed income and spending"),style=MaterialTheme.typography.titleMedium)
     Text(if(vm.hidden)"••••••" else runCatching{(r.income+(-r.expense)).format()}.getOrDefault(vm.t("خارج النطاق","Out of range")),style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold)
     Text(vm.t("الدخل: ","Income: ")+vm.amount(r.income));Text(vm.t("المصروف الصافي: ","Net expense: ")+vm.amount(r.expense))
+    listOf("UNCLASSIFIED_IN" to vm.t("وارد غير مصنف","Unclassified inflow"),"UNCLASSIFIED_OUT" to vm.t("صادر غير مصنف","Unclassified outflow"),"BALANCE_ADJUSTMENT" to vm.t("تسويات الرصيد","Balance adjustments")).forEach{(kind,label)->val sum=r.lines.filter{it.kind==kind}.fold(BigInteger.ZERO){v,e->v+BigInteger.valueOf(e.amount.minor)};if(sum.signum()!=0)Text(label+": "+if(sum.bitLength()<=63)vm.amount(Money(r.filter.currency,sum.toLong()))else "—")}
     Text(vm.t("الفترة المقارنة: ","Comparison: ")+vm.amount(r.previousExpense),style=MaterialTheme.typography.bodySmall)
     if(!vm.hidden){
      val max=listOf(r.income.minor,r.expense.minor,r.previousIncome.minor,r.previousExpense.minor,1L).max()

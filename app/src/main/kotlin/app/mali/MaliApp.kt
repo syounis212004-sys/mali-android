@@ -318,19 +318,33 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
   OutlinedTextField(opening,{opening=it.take(40)},label={Text(vm.t("رصيد بداية التاريخ المحدد (سالب للدين)","Balance at start of selected date (negative for debt)"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,modifier=Modifier.testTag("opening"))
  }},confirmButton={TextButton(onClick={vm.addAccount(name,Currency.valueOf(currency),type,opening,checkNotNull(startDay));close()},enabled=name.isNotBlank()&&startDay!=null&&startDay<=LocalDate.now()&&!vm.busy,modifier=Modifier.testTag("saveAccount")){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
 }
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun EntryDialog(vm:MaliViewModel,initialKind:String,close:()->Unit){
  val accounts=vm.snapshot.accounts;if(accounts.isEmpty()){LaunchedEffect(Unit){close()};return}
- var accountId by remember{mutableStateOf(accounts.first().id)};val a=accounts.firstOrNull{it.id==accountId}?:return
+ val last=vm.snapshot.activeEntries.firstOrNull{it.source==null&&it.kind in setOf("EXPENSE","INCOME")&&accounts.any{a->a.id==it.accountId&&a.type!="DEBT"}}
+ var accountId by remember{mutableStateOf(last?.accountId?:accounts.first().id)};val a=accounts.firstOrNull{it.id==accountId}?:return
  var kind by remember{mutableStateOf(initialKind)};var otherId by remember{mutableStateOf("")}
  var value by remember{mutableStateOf("")};var title by remember{mutableStateOf("")};var category by remember{mutableStateOf("")}
- AlertDialog(onDismissRequest=close,title={Text(vm.t("حركة مالية","Transaction"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+ var calc by remember{mutableStateOf(false)}
+ val parsed=runCatching{QuickAmount.evaluate(value,Currency.valueOf(a.currency))}.getOrNull()
+ ModalBottomSheet(onDismissRequest=close){Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=20.dp).padding(bottom=24.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+  Text(vm.t("إضافة حركة","Add transaction"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+  if(last!=null)TextButton(onClick={accountId=last.accountId;kind=last.kind;value=java.math.BigDecimal.valueOf(last.minor,Currency.valueOf(last.currency).scale).toPlainString();title=last.title;category=last.category;otherId=""}){Text(vm.t("كرّر آخر حركة","Repeat last transaction"))}
   Choice(listOf("EXPENSE" to vm.t("مصروف","Expense"),"INCOME" to vm.t("دخل","Income"),"TRANSFER" to vm.t("تحويل","Transfer")),kind){kind=it;otherId=""}
   Text(vm.t("الحساب","Account"));Choice(accounts.map{it.id to it.name},accountId){accountId=it;otherId=""}
   if(kind=="TRANSFER"){Text(vm.t("إلى حساب بنفس العملة","To account in same currency"));Choice(accounts.filter{it.id!=a.id&&it.currency==a.currency}.map{it.id to it.name},otherId){otherId=it}}
-  OutlinedTextField(value,{value=it.take(40)},label={Text(vm.t("المبلغ","Amount")+" "+a.currency)},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,modifier=Modifier.testTag("entryAmount"))
+  OutlinedTextField(value,{value=it.take(80)},label={Text(vm.t("المبلغ","Amount")+" "+a.currency)},keyboardOptions=KeyboardOptions(keyboardType=if(calc)KeyboardType.Text else KeyboardType.Decimal),singleLine=true,modifier=Modifier.fillMaxWidth().testTag("entryAmount"))
+  TextButton(onClick={calc=!calc}){Text(vm.t("آلة حاسبة + − × ÷","Calculator + − × ÷"))}
+  if(calc){listOf(listOf("7","8","9","+"),listOf("4","5","6","−"),listOf("1","2","3","×"),listOf("0",".","⌫","÷")).forEach{keys->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){keys.forEach{k->OutlinedButton(onClick={value=if(k=="⌫")value.dropLast(1)else (value+k).take(80)},modifier=Modifier.weight(1f)){Text(k)}}}};parsed?.let{Text("= "+vm.amount(it))}}
   OutlinedTextField(title,{title=it.take(150)},label={Text(vm.t("الوصف","Description"))},singleLine=true,modifier=Modifier.testTag("entryTitle"))
-  if(kind!="TRANSFER")OutlinedTextField(category,{category=it.take(100)},label={Text(vm.t("التصنيف","Category"))},singleLine=true)
- }},confirmButton={TextButton(onClick={vm.addEntry(a,accounts.firstOrNull{it.id==otherId},Kind.valueOf(kind),value,title,if(kind=="TRANSFER")"" else category);close()},enabled=runCatching{Money.parse(value,Currency.valueOf(a.currency)).minor>0}.getOrDefault(false)&&title.isNotBlank()&&(kind!="TRANSFER"||otherId.isNotBlank())&&!vm.busy,modifier=Modifier.testTag("saveEntry")){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
+  if(kind!="TRANSFER"){
+   val recent=vm.snapshot.activeEntries.filter{it.kind==kind&&it.category.isNotBlank()}.map{it.category}.distinct().take(6)
+   Choice(recent.map{it to it},category){category=it;if(title.isBlank())title=it}
+   OutlinedTextField(category,{category=it.take(100)},label={Text(vm.t("التصنيف","Category"))},singleLine=true)
+  }
+  Button(onClick={val m=checkNotNull(parsed);val description=title.ifBlank{category.ifBlank{vm.t(when(kind){"INCOME"->"دخل";"TRANSFER"->"تحويل";else->"مصروف"},when(kind){"INCOME"->"Income";"TRANSFER"->"Transfer";else->"Expense"})}};vm.addEntry(a,accounts.firstOrNull{it.id==otherId},Kind.valueOf(kind),java.math.BigDecimal.valueOf(m.minor,m.currency.scale).toPlainString(),description,if(kind=="TRANSFER")"" else category);close()},enabled=parsed?.minor?.let{it>0}==true&&(kind!="TRANSFER"||otherId.isNotBlank())&&!vm.busy&&!vm.hidden,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("saveEntry")){Text(vm.t("حفظ","Save"))}
+  TextButton(onClick=close,modifier=Modifier.fillMaxWidth()){Text(vm.t("إلغاء","Cancel"))}
+ }}
 }
 @Composable private fun BudgetDialog(vm:MaliViewModel,close:()->Unit){
  var category by remember{mutableStateOf("")};var value by remember{mutableStateOf("")};var currency by remember{mutableStateOf("ILS")}
