@@ -26,11 +26,11 @@ object LocalStatementImport{
    if(e.kind in setOf("OPENING","BALANCE_ADJUSTMENT"))return@mapNotNull null
    val movement=e.journal().postings.singleOrNull{it.accountId==a.id}?.money?:return@mapNotNull null
    val reported=events[e.id].orEmpty().mapNotNull{ev->
-    val p=ev.body?.let(BankParser::parse) as? app.mali.sms.BankResult.Candidate
+    val p=ev.body?.let{BankParsing.parse(ev.sender,it)} as? app.mali.sms.BankResult.Candidate
     if(BankEngine.mapped(s,ev)?.account?.id==a.id)p?.balance else null
    }.distinct().singleOrNull()
    val refs=events[e.id].orEmpty().mapNotNull{ev->
-    val p=ev.body?.let(BankParser::parse) as? app.mali.sms.BankResult.Candidate
+    val p=ev.body?.let{BankParsing.parse(ev.sender,it)} as? app.mali.sms.BankResult.Candidate
     if(BankEngine.mapped(s,ev)?.account?.id==a.id)p?.reference?.let{BankParser.referenceId("ACCOUNT",a.id,it)} else null
    }.distinct()
    val entrySource=e.source
