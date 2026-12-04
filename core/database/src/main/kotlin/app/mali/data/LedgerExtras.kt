@@ -59,6 +59,17 @@ class LedgerExtras(private val db:MaliDatabase){
   }else dao.insertEntry(transfer)
   if(feeEntry!=null)dao.insertEntry(feeEntry)
  }
+ /** A user-confirmed balance difference is not income or expense. Recheck the preview before committing. */
+ suspend fun settleBalance(accountId:String,expected:Money,actual:Money):Boolean=db.withTransaction{
+  val s=repo.snapshot();val a=s.accounts.single{it.id==accountId}
+  require(expected.currency==actual.currency&&actual.currency.name==a.currency)
+  require(s.balance(a)==expected){"Balance changed; reopen the preview"}
+  val delta=Math.subtractExact(actual.minor,expected.minor)
+  if(delta==0L)return@withTransaction false
+  val now=System.currentTimeMillis()
+  check(repo.post(Entry(id(),a.id,null,Kind.BALANCE_ADJUSTMENT.name,a.currency,delta,"Balance adjustment","",now,notes="Previous: "+expected.minor+"; confirmed: "+actual.minor)))
+  true
+ }
  suspend fun refund(originalId:String,amount:Money,title:String)=db.withTransaction{
   val s=repo.snapshot();val original=s.activeEntries.single{it.id==originalId}
   require(original.kind==Kind.EXPENSE.name&&original.groupId==null&&original.currency==amount.currency.name&&amount.minor>0&&s.splits.none{it.entryId==originalId})

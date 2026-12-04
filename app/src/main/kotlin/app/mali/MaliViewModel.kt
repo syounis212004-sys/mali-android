@@ -156,6 +156,23 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   when(key){"smsNotices"->smsNotices=value;"reviewNotices"->reviewNotices=value;"publicNotices"->publicNotices=value;"budgetNotices"->budgetNotices=value;"debtNotices"->debtNotices=value;else->return}
   prefs.edit().putBoolean(key,value).apply()
  }
+ fun restartFinancialLedger(pin:String){
+  if(locked)return
+  perform{
+   // Require the current PIN, stop capture, and preserve the vault and appearance settings.
+   withContext(Dispatchers.IO){
+    val chars=pin.toCharArray();val raw=try{vault.unlock(chars)}finally{chars.fill('\u0000')};raw.fill(0)
+    inbox.beginReplacement()
+   }
+   try{
+    withContext(Dispatchers.IO){checkNotNull(repo).replace(Snapshot());inbox.rotateGeneration()}
+   }catch(e:Exception){syncInboxConfig();throw e}
+   importPreview=null;restorePreview=null;restoreSettings=null;importResult="";smsIssue=""
+   refresh();syncInboxConfig()
+   BankNotices.review(getApplication(),0)
+   message=t("بدأت سجلًا ماليًا جديدًا مع بقاء إعدادات الحماية","New financial ledger started; security settings preserved")
+  }
+ }
  fun eraseVault(pin:String){
   if(locked)return
   perform{

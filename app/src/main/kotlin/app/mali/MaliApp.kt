@@ -210,11 +210,30 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
  Column(Modifier.fillMaxWidth().padding(vertical=20.dp,horizontal=12.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(5.dp)){Icon(Icons.Default.AccountBalanceWallet,null,Modifier.size(32.dp),tint=MaterialTheme.colorScheme.primary);Text(title,fontWeight=FontWeight.SemiBold);Text(description,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
 }
 @Composable private fun AccountRow(vm:MaliViewModel,a:Account,preview:Snapshot?=null){
+ var adjusting by remember(a.id){mutableStateOf(false)}
+ Column {
  Row(Modifier.fillMaxWidth().padding(vertical=if(vm.compact)4.dp else 8.dp),verticalAlignment=Alignment.CenterVertically){
   Surface(shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.primaryContainer){Icon(when(a.type){"BANK"->Icons.Default.AccountBalance;"DEBT"->Icons.Default.CreditCard;else->Icons.Default.AccountBalanceWallet},null,Modifier.padding(13.dp).size(24.dp))}
   Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text(a.name,fontWeight=FontWeight.SemiBold);Text(a.currency+" • "+typeLabel(vm,a.type),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
   Text(if(preview!=null)preview.balance(a).format()else vm.amount(vm.snapshot.balance(a)),fontWeight=FontWeight.SemiBold,modifier=Modifier.testTag("balance-"+a.id))
  }
+ if(preview==null)TextButton(onClick={adjusting=true},enabled=!vm.hidden&&!vm.busy){Text(vm.t("حدّث رصيدي الآن","Update my balance"))}
+ }
+ if(adjusting&&!vm.hidden)BalanceAdjustmentDialog(vm,a){adjusting=false}
+}
+@Composable private fun BalanceAdjustmentDialog(vm:MaliViewModel,a:Account,close:()->Unit){
+ val expected=vm.snapshot.balance(a)
+ val c=Currency.valueOf(a.currency)
+ var raw by remember(a.id){mutableStateOf("")}
+ val actual=runCatching{Money.parse(raw,c)}.getOrNull()
+ val delta=actual?.let{runCatching{Math.subtractExact(it.minor,expected.minor)}.getOrNull()}
+ val reviews=vm.snapshot.sms.filter{it.status=="REVIEW"}.count{e->BankEngine.mapped(vm.snapshot,e)?.account?.id==a.id||vm.snapshot.senders.any{it.accountId==a.id&&it.address.equals(e.sender,true)&&it.channel==e.channel}}
+ AlertDialog(onDismissRequest=close,title={Text(vm.t("حدّث رصيدي الآن","Update my balance"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+  Text(a.name);Text(vm.t("الرصيد المسجل: ","Recorded balance: ")+vm.amount(expected))
+  OutlinedTextField(raw,{raw=it.take(40)},label={Text(vm.t("رصيدك الفعلي الآن","Actual balance now")+" "+a.currency)},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true)
+  if(delta!=null){if(delta==0L)Text(vm.t("رصيدك مطابق","Balance matches"))else{Text(vm.t("فرق الرصيد: ","Difference: ")+vm.amount(Money(c,delta)),fontWeight=FontWeight.Bold);Text(vm.t("هذه تسوية مستقلة وليست دخلًا أو مصروفًا. راجع الحركات المفقودة أولًا، ويمكن حذف التسوية لاحقًا.","This is a separate adjustment, not income or expense. Review missing transactions first; the adjustment can be removed later."))}}
+  if(reviews>0)Text(vm.t("حركات مرتبطة بالحساب تحتاج مراجعة: ","Account movements needing review: ")+reviews)
+ }},confirmButton={TextButton(enabled=delta!=null&&!vm.busy,onClick={if(delta!=0L){vm.advanced{it.settleBalance(a.id,expected,checkNotNull(actual))}};close()}){Text(if(delta==0L)vm.t("تم","Done")else vm.t("سجّل التسوية","Record adjustment"))}},dismissButton={TextButton(onClick=close){Text(vm.t("لاحقًا","Later"))}})
 }
 private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("بنك","Bank");"WALLET"->vm.t("محفظة","Wallet");"DEBT"->vm.t("التزام","Debt");else->vm.t("نقد","Cash")}
 @Composable private fun AccountList(vm:MaliViewModel,preview:Snapshot?=null){

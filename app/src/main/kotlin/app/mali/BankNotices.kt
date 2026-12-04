@@ -19,7 +19,8 @@ object BankNotices{
   channel.lockscreenVisibility=if(public)Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_SECRET;manager.createNotificationChannel(channel)
   val intent=PendingIntent.getActivity(context,id,MaliShortcuts.intent(context,when(id){301,302->"REVIEW";304->"BUDGET";else->"HOME"}),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
   val ar=prefs.getBoolean("arabic",true)
-  val n=NotificationCompat.Builder(context,channelId).setSmallIcon(app.mali.R.drawable.ic_mali).setContentTitle(if(ar)"مالي" else "Mali").setContentText(if(ar)arText else enText).setContentIntent(intent).setAutoCancel(true).setOnlyAlertOnce(id==302).setVisibility(if(public)NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_SECRET).build()
+  val shownText=if(id==302&&public){if(ar)"توجد مراجعات مالية" else "Financial reviews available"}else if(ar)arText else enText
+  val n=NotificationCompat.Builder(context,channelId).setSmallIcon(app.mali.R.drawable.ic_mali).setContentTitle(if(ar)"مالي" else "Mali").setContentText(shownText).setContentIntent(intent).setAutoCancel(true).setOnlyAlertOnce(id==302).setVisibility(if(public)NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_SECRET).build()
   if(android.os.Build.VERSION.SDK_INT<33||context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==android.content.pm.PackageManager.PERMISSION_GRANTED)runCatching{manager.notify(id,n)}
  }
 }
