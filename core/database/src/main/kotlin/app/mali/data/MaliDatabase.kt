@@ -69,6 +69,7 @@ interface MaliDao{
  @Query("DELETE FROM entry_revisions") suspend fun clearRevisions()
  @Query("SELECT * FROM bank_senders ORDER BY id") suspend fun senders():List<BankSender>
  @Query("SELECT * FROM bank_events ORDER BY received DESC") suspend fun sms():List<BankEvent>
+ @Query("SELECT COUNT(*) FROM bank_events WHERE status = 'REVIEW'") suspend fun unresolvedCount():Int
  @Query("SELECT * FROM bank_templates") suspend fun templates():List<BankTemplate>
  @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun putSender(s:BankSender)
  @Query("DELETE FROM bank_senders WHERE id=:id") suspend fun removeSender(id:String)

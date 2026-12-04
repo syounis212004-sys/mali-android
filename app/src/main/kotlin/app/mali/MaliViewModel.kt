@@ -24,7 +24,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  var trashDays by mutableStateOf(prefs.getInt("trashDays",30));private set
  var smsNotices by mutableStateOf(prefs.getBoolean("smsNotices",false));private set
  var publicNotices by mutableStateOf(prefs.getBoolean("publicNotices",false));private set
- var reviewNotices by mutableStateOf(prefs.getBoolean("reviewNotices",false));private set
+ var reviewNotices by mutableStateOf(prefs.getBoolean("reviewNotices",true));private set
  var budgetNotices by mutableStateOf(prefs.getBoolean("budgetNotices",false));private set
  var debtNotices by mutableStateOf(prefs.getBoolean("debtNotices",false));private set
  private var inboxKey:java.security.PrivateKey?=null
@@ -92,6 +92,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  fun appearance(key:String,value:Boolean){
   when(key){"compact"->compact=value;"arabicDigits"->arabicDigits=value;"accountCards"->accountCards=value;"reduceMotion"->reduceMotion=value;"haptics"->haptics=value;"currencyCode"->currencyCode=value;else->return}
   prefs.edit().putBoolean(key,value).apply()
+  if(!locked&&key in setOf("reviewNotices","publicNotices"))BankNotices.review(getApplication(),snapshot.sms.count{it.status=="REVIEW"})
  }
  fun changeFont(value:String){require(value in setOf("sans","serif","cairo","noto"));fontStyle=value;prefs.edit().putString("fontStyle",value).apply()}
  fun moveHomeSection(key:String,delta:Int){val list=homeOrder.split(",").toMutableList();val i=list.indexOf(key);if(i<0||i+delta !in list.indices)return;java.util.Collections.swap(list,i,i+delta);homeOrder=list.joinToString(",");prefs.edit().putString("homeOrder",homeOrder).apply()}
@@ -169,7 +170,8 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
     java.security.KeyStore.getInstance("AndroidKeyStore").apply{load(null);deleteEntry("mali-sms-allow-bank-inbox-v1")}
     prefs.edit().clear().commit()
    }
-   configured=false;biometricEnabled=false;recoveryReady=false;smsEnabled=false;hidden=true;lockDelaySeconds=0;screenshotsAllowed=false;smsNotices=false;reviewNotices=false;publicNotices=false;budgetNotices=false;debtNotices=false;backupReminderDays=0;arabic=true;theme="system";palette="emerald";compact=false;arabicDigits=false;accountCards=true;reduceMotion=false;haptics=false;fontStyle="sans";onboardingDone=false;currencyCode=false;homeOrder="balances,accounts,activity,privacy";shortcut="";retentionDays=90;trashDays=30;restoreSettings=null;labHistory=emptyList();labResult=null;labKeys.clear();labIgnoredRules.clear();labSender="";labBody=""
+   BankNotices.review(ctx,0)
+   configured=false;biometricEnabled=false;recoveryReady=false;smsEnabled=false;hidden=true;lockDelaySeconds=0;screenshotsAllowed=false;smsNotices=false;reviewNotices=true;publicNotices=false;budgetNotices=false;debtNotices=false;backupReminderDays=0;arabic=true;theme="system";palette="emerald";compact=false;arabicDigits=false;accountCards=true;reduceMotion=false;haptics=false;fontStyle="sans";onboardingDone=false;currencyCode=false;homeOrder="balances,accounts,activity,privacy";shortcut="";retentionDays=90;trashDays=30;restoreSettings=null;labHistory=emptyList();labResult=null;labKeys.clear();labIgnoredRules.clear();labSender="";labBody=""
   }
  }
 
@@ -179,7 +181,10 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   inboxKey=null;availableSenders=emptyList();importPreview=null;smsIssue="";importResult="";importProgress=null;db?.close();db=null;repo=null;configured=vault.configured()
  }
  private suspend fun refresh(){
+  val previousReviewCount=snapshot.sms.count{it.status=="REVIEW"}
   snapshot=withContext(Dispatchers.IO){checkNotNull(repo).snapshot()}
+  val nextReviewCount=snapshot.sms.count{it.status=="REVIEW"}
+  if(nextReviewCount!=previousReviewCount)BankNotices.review(getApplication(),nextReviewCount)
   val today=LocalDate.now()
   if(budgetNotices&&snapshot.budgets.any{b->runCatching{val st=Planning.budget(snapshot,b,today);java.math.BigInteger.valueOf(st.spent).multiply(java.math.BigInteger.valueOf(100))>=java.math.BigInteger.valueOf(st.limit).multiply(java.math.BigInteger.valueOf(st.warning.toLong()))}.getOrDefault(false)}){
    if(prefs.getString("lastBudgetNotice","")!=today.toString()){BankNotices.budget(getApplication());prefs.edit().putString("lastBudgetNotice",today.toString()).apply()}
@@ -325,8 +330,9 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   val previous=snapshot.sms.map{it.id}.toSet()
   importProgress=0 to batch.messages.size
   try{
-   val engine=BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db)))
+   val bank=BankRepository(checkNotNull(db));val engine=BankEngine(checkNotNull(repo),bank)
    withContext(Dispatchers.IO){
+    var reviewCount=bank.unresolvedCount()
     for((i,sms) in batch.messages.withIndex()){
      if(stopImport.get())break
      try{when(engine.accept(sms,allowAuto=!batch.manual&&!reviewOnly)){
@@ -335,6 +341,7 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
       BankEngine.AcceptOutcome.UNAPPROVED->failures++
       BankEngine.AcceptOutcome.CAPTURED->Unit
      }}catch(e:CancellationException){throw e}catch(_:Exception){failures++}
+     val nextReviewCount=bank.unresolvedCount();if(nextReviewCount!=reviewCount){reviewCount=nextReviewCount;BankNotices.review(getApplication(),reviewCount)}
      processed=i+1
      if(i%10==0||i==batch.messages.lastIndex)withContext(Dispatchers.Main){importProgress=processed to batch.messages.size}
     }
@@ -347,24 +354,24 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
    importResult=t("مسجلة: $posted • استثناءات: $pending • مكررة: $duplicates • مستبعدة: $ignored • فشل: $failures • متبقية: $remaining","Posted: $posted • Exceptions: $pending • Duplicates: $duplicates • Excluded: $ignored • Failed: $failures • Remaining: $remaining")
    if(remaining>0)importResult+=" • "+t("أعد استيراد الفترة لاستكمالها","Reimport the same range to resume")
    importPreview=null
-   if(added.any{it.status=="REVIEW"})BankNotices.review(getApplication())
    if(failures>0)smsIssue=t("بعض الرسائل لم تُعالج. أعد استيراد الفترة نفسها؛ الحركات الموجودة لن تتكرر.","Some messages failed. Retry the same period; existing records are deduplicated.")
   }finally{importProgress=null}
  }}}
  private suspend fun drainInboxInternal(force:Boolean=false){
   if(!smsEnabled&&!force&&snapshot.senders.none{it.enabled&&it.channel=="NOTIFICATION"})return
-  val previousReviews=snapshot.sms.count{it.status=="REVIEW"}
   val key=inboxKey?:return
   var failures=0
   withContext(Dispatchers.IO){
    val bank=BankRepository(checkNotNull(db));val engine=BankEngine(checkNotNull(repo),bank)
+   var reviewCount=bank.unresolvedCount()
    for(file in inbox.pending()){
     try{val item=inbox.read(file,key);if(item.channel=="SMS"&&!smsEnabled&&!force)continue
      if(engine.accept(item)==BankEngine.AcceptOutcome.UNAPPROVED){failures++;continue};inbox.acknowledge(file)}catch(e:CancellationException){throw e}catch(_:StaleBankEnvelope){inbox.acknowledge(file);failures++}catch(_:Exception){failures++}
+    val nextReviewCount=bank.unresolvedCount();if(nextReviewCount!=reviewCount){reviewCount=nextReviewCount;BankNotices.review(getApplication(),reviewCount)}
    }
    bank.expire(System.currentTimeMillis()-retentionDays.toLong()*86400000L)
   }
-  refresh();if(snapshot.sms.count{it.status=="REVIEW"}>previousReviews)BankNotices.review(getApplication());if(failures>0)message=t("بعض الرسائل ما زالت محفوظة لإعادة المحاولة","Some encrypted messages remain for retry")
+  refresh();if(failures>0)message=t("بعض الرسائل ما زالت محفوظة لإعادة المحاولة","Some encrypted messages remain for retry")
  }
  fun syncSms(){if(locked||!smsEnabled&&snapshot.senders.none{it.enabled&&it.channel=="NOTIFICATION"})return;if(busy){pendingInboxDrain=true;return};perform{drainInboxInternal()}}
  fun processCapturedSms(){if(!locked&&!busy)perform{drainInboxInternal(true)}}

@@ -32,6 +32,7 @@ class BankRepository(private val db:MaliDatabase){
   ledger.addAccount(a,null);dao.putSender(s)
  }
  suspend fun removeSender(id:String)=db.withTransaction{dao.removeSender(id)}
+ suspend fun unresolvedCount():Int=dao.unresolvedCount()
  suspend fun capture(e:BankEvent):Boolean=db.withTransaction{dao.insertSms(e)!=-1L}
  suspend fun confirm(id:String,entry:Entry,fee:Entry?,referenceKey:String?,templates:List<BankTemplate>,opening:Entry?=null,reportedBalance:Long?=null,referenceAliases:Set<String> = emptySet()):Boolean=db.withTransaction{
   val e=dao.sms().single{it.id==id};if(e.status!="REVIEW")return@withTransaction false
