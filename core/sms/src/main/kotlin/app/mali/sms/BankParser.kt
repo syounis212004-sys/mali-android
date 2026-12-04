@@ -13,7 +13,7 @@ object BankParser {
  private val sensitivePattern=Regex("(?i)\\bOTP\\b|verification\\s+code|one[ -]?time (?:password|code)|security code|passcode|authentication code|login code|confirmation code|do not share (?:this|your) code|رمزك|رمز الأمان|الرقم السري|كود (?:التحقق|التأكيد|الدخول)|رمز\\s*(?:التحقق|التأكيد|الدخول)|كلمة مرور|קוד\\s*(?:אימות|חד פעמי)|advertisement|special offer|إعلان|عرض ترويجي|פרסומת")
  private fun matchingText(body:String)=normalize(body).replace(Regex("[أإآ]"),"ا").replace(Regex("[\u0640\u064b-\u065f\u200b-\u200d\ufeff]"),"")
  fun sensitive(body:String)=sensitivePattern.containsMatchIn(normalize(body))||sensitivePattern.containsMatchIn(matchingText(body))||Regex("(?i)لا تشارك الرمز|رمز مؤقت|كود مؤقت|do not share|اعلان|رمز الامان").containsMatchIn(matchingText(body))
- private val token="ILS|NIS|USD|JOD|₪|شيكل|شيقل|ش\\.ج|دولار|دينار|د\\.أ|JD|ש[\"״]ח|\\$"
+ private val token=Currency.entries.joinToString("|"){it.name}+"|NIS|₪|شيكل|شيقل|ش\\.ج|دولار|دينار|د\\.أ|JD|ש[\"״]ח|\\$"
  private val number="[+-]?[0-9][0-9,]*(?:\\.[0-9]+)?"
  private val moneyPattern=Regex("(?i)(?:($token)\\s*($number)|($number)\\s*($token))(?![A-Za-z0-9])")
  private val balanceLabel=Regex("(?i)(?:available balance|remaining balance|balance after transaction|balance|(?:الرصيد(?: المتاح| المتبقي| الحالي)?|رصيدك(?: الحالي| المتاح| المتبقي)?)|יתרה(?: זמינה)?)\\s*[:=]?\\s*$")
@@ -31,7 +31,7 @@ object BankParser {
 
  private fun money(m:MatchResult):Money{
   val t=(m.groups[1]?.value?:m.groups[4]!!.value).uppercase(Locale.ROOT)
-  val c=when(t){"ILS","NIS","₪","شيكل","شيقل","ش.ج","ש\"ח","ש״ח"->Currency.ILS;"USD","دولار","$"->Currency.USD;"JOD","JD","دينار","د.أ"->Currency.JOD;else->error("currency")}
+  val c=when(t){"ILS","NIS","₪","شيكل","شيقل","ش.ج","ש\"ח","ש״ח"->Currency.ILS;"USD","دولار","$"->Currency.USD;"JOD","JD","دينار","د.أ"->Currency.JOD;else->Currency.valueOf(t)}
   return Money.parse(m.groups[2]?.value?:m.groups[3]!!.value,c)
  }
  fun parse(body:String):BankResult{

@@ -17,11 +17,12 @@ class SmsParser(private val senders:Set<String>,private val ignored:Set<String> 
   val incoming=Regex("(?i)^(?:received|credited|deposit|تم إيداع|تم استلام|إيداع|זיכוי)(?:\\s|$)").containsMatchIn(text)
   val outgoing=Regex("(?i)^(?:purchase|paid|debited|تم خصم|خصم|شراء|חיוב)(?:\\s|$)").containsMatchIn(text)
   if(incoming==outgoing)return ParseResult.Review("direction")
-  val pattern=Regex("(?i)(?:(ILS|USD|JOD|₪|شيكل|دولار|دينار|ש[\"״]ח)\\s*([0-9٠-٩۰-۹][0-9٠-٩۰-۹.,٫٬]*)|([0-9٠-٩۰-۹][0-9٠-٩۰-۹.,٫٬]*)\\s*(ILS|USD|JOD|₪|شيكل|دولار|دينار|ש[\"״]ח))")
+  val codes=Currency.entries.joinToString("|"){it.name}
+  val pattern=Regex("(?i)(?:($codes|₪|شيكل|دولار|دينار|ש[\"״]ח)\\s*([0-9٠-٩۰-۹][0-9٠-٩۰-۹.,٫٬]*)|([0-9٠-٩۰-۹][0-9٠-٩۰-۹.,٫٬]*)\\s*($codes|₪|شيكل|دولار|دينار|ש[\"״]ח))")
   val amounts=pattern.findAll(text).toList()
   if(amounts.size!=1)return ParseResult.Review("amount")
   val a=amounts.single();val token=(a.groups[1]?.value?:a.groups[4]?.value.orEmpty()).uppercase(Locale.ROOT)
-  val currency=when(token){"ILS","₪","شيكل","ש\"ח","ש״ח"->Currency.ILS;"USD","دولار"->Currency.USD;"JOD","دينار"->Currency.JOD;else->return ParseResult.Review("currency")}
+  val currency=when(token){"ILS","₪","شيكل","ש\"ח","ש״ח"->Currency.ILS;"USD","دولار"->Currency.USD;"JOD","دينار"->Currency.JOD;else->runCatching{Currency.valueOf(token)}.getOrNull()?:return ParseResult.Review("currency")}
   val number=a.groups[2]?.value?:a.groups[3]?.value.orEmpty()
   val money=runCatching{Money.parse(number,currency)}.getOrNull()?:return ParseResult.Review("precision")
   if(money.minor<=0)return ParseResult.Review("amount")

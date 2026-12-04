@@ -162,6 +162,9 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
      currencies.forEach{c->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
       Column{Text(vm.t("الدخل","Income"),style=MaterialTheme.typography.labelSmall);Text(display(monthly(Kind.INCOME,c)),fontWeight=FontWeight.SemiBold)}
       Column{Text(vm.t("المصروف","Expenses"),style=MaterialTheme.typography.labelSmall);Text(display(monthly(Kind.EXPENSE,c)),fontWeight=FontWeight.SemiBold)}
+     }; if(monthly(Kind.UNCLASSIFIED_IN,c).minor!=0L||monthly(Kind.UNCLASSIFIED_OUT,c).minor!=0L) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+      Column{Text(vm.t("وارد غير مصنف","Unclassified in"),style=MaterialTheme.typography.labelSmall);Text(display(monthly(Kind.UNCLASSIFIED_IN,c)))}
+      Column{Text(vm.t("صادر غير مصنف","Unclassified out"),style=MaterialTheme.typography.labelSmall);Text(display(monthly(Kind.UNCLASSIFIED_OUT,c)))}
      }}
     }
    }
@@ -223,9 +226,9 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
 }
 @Composable private fun EntryRow(vm:MaliViewModel,e:Entry,preview:Snapshot?=null){
  val data=preview?:vm.snapshot
- val income=e.kind in listOf(Kind.INCOME.name,Kind.REFUND.name,Kind.FX_IN.name)
- val out=e.kind in listOf(Kind.EXPENSE.name,Kind.FX_OUT.name)
- val kind=when(e.kind){"INCOME"->vm.t("دخل","Income");"EXPENSE"->vm.t("مصروف","Expense");"TRANSFER","FX_OUT","FX_IN"->vm.t("تحويل","Transfer");"REFUND"->vm.t("استرداد","Refund");else->vm.t("افتتاحي","Opening")}
+ val income=e.kind in listOf(Kind.INCOME.name,Kind.REFUND.name,Kind.FX_IN.name,Kind.UNCLASSIFIED_IN.name)
+ val out=e.kind in listOf(Kind.EXPENSE.name,Kind.FX_OUT.name,Kind.UNCLASSIFIED_OUT.name)
+ val kind=when(e.kind){"INCOME"->vm.t("دخل","Income");"EXPENSE"->vm.t("مصروف","Expense");"TRANSFER","FX_OUT","FX_IN"->vm.t("تحويل","Transfer");"REFUND"->vm.t("استرداد","Refund");"UNCLASSIFIED_IN"->vm.t("وارد غير مصنف","Unclassified inflow");"UNCLASSIFIED_OUT"->vm.t("صادر غير مصنف","Unclassified outflow");"BALANCE_ADJUSTMENT"->vm.t("تسوية رصيد","Balance adjustment");else->vm.t("افتتاحي","Opening")}
  val d=Instant.ofEpochMilli(e.date).atZone(ZoneId.systemDefault()).toLocalDate().toString()
  Row(Modifier.fillMaxWidth().padding(vertical=if(vm.compact)4.dp else 8.dp),verticalAlignment=Alignment.CenterVertically){
   Surface(shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surfaceVariant){Icon(if(income)Icons.Default.SouthWest else if(out)Icons.Default.NorthEast else Icons.Default.SwapHoriz,null,Modifier.padding(12.dp).size(22.dp))}
@@ -242,7 +245,7 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
  val entries=data.activeEntries.filter{(filter=="ALL"||it.kind==filter)&&(search.isBlank()||it.title.contains(search,true)||it.category.contains(search,true))}
  LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,12.dp,18.dp,96.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
   item{OutlinedTextField(search,{search=it},modifier=Modifier.fillMaxWidth(),label={Text(vm.t("بحث","Search"))},singleLine=true,leadingIcon={Icon(Icons.Default.Search,null)})}
-  item{Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("ALL" to vm.t("الكل","All"),"INCOME" to vm.t("دخل","Income"),"EXPENSE" to vm.t("مصروف","Expense"),"TRANSFER" to vm.t("تحويل","Transfer")).forEach{(v,l)->FilterChip(selected=filter==v,onClick={filter=v},label={Text(l)})}}}
+  item{Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("ALL" to vm.t("الكل","All"),"INCOME" to vm.t("دخل","Income"),"EXPENSE" to vm.t("مصروف","Expense"),"TRANSFER" to vm.t("تحويل","Transfer"),"UNCLASSIFIED_IN" to vm.t("وارد غير مصنف","Unclassified in"),"UNCLASSIFIED_OUT" to vm.t("صادر غير مصنف","Unclassified out"),"BALANCE_ADJUSTMENT" to vm.t("تسوية رصيد","Adjustment")).forEach{(v,l)->FilterChip(selected=filter==v,onClick={filter=v},label={Text(l)})}}}
   if(entries.isEmpty())item{Empty(vm.t("لا حركات","No transactions"),vm.t("أضف حركة مالية من الزر أدناه.","Add a transaction using the button."))}
   item{Choice(listOf("DAY" to vm.t("حسب اليوم","By day"),"ACCOUNT" to vm.t("حسب الحساب","By account"),"CATEGORY" to vm.t("حسب التصنيف","By category")),grouping){grouping=it}}
   entries.groupBy{e->when(grouping){"ACCOUNT"->data.accounts.firstOrNull{it.id==e.accountId}?.name.orEmpty();"CATEGORY"->e.category.ifBlank{vm.t("بدون تصنيف","Uncategorized")};else->Planning.day(e).toString()}}.forEach{(label,rows)->item{Text(label,fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.labelLarge)};items(rows,key={it.id}){e->EntryRow(vm,e,preview);HorizontalDivider()}}
