@@ -33,20 +33,23 @@ object LocalStatementImport{
     val p=ev.body?.let(BankParser::parse) as? app.mali.sms.BankResult.Candidate
     if(BankEngine.mapped(s,ev)?.account?.id==a.id)p?.reference?.let{BankParser.referenceId("ACCOUNT",a.id,it)} else null
    }.distinct()
-   val ref=if(e.source?.startsWith("statement:")==true)e.source.removePrefix("statement:")else refs.singleOrNull()
+   val ref=if(e.source?.startsWith("statement:")==true)e.source.removePrefix("statement:")else refs.singleOrNull()?:events[e.id].orEmpty().mapNotNull{it.referenceKey}.distinct().singleOrNull()
    StatementExisting(e.id,Planning.day(e),movement,ref,reported)
   }
   val transformed=rows.map{it.copy(reference=sourceRef(it))}
   val orig=rows.associateBy{it.rowNumber}
   require(orig.size==rows.size)
   val occupied=s.entries.mapNotNull{it.source}.toSet()
+  val exactBySource=active.filter{it.source!=null}.associateBy{it.source}
+  val sourceCounts=rows.groupingBy{source(it)}.eachCount()
   val result=StatementMatcher.plan(transformed,existing).map{p->
    val row=orig.getValue(p.row.rowNumber)
-   val exact=active.singleOrNull{it.source==source(row)}
+   val exact=exactBySource[source(row)]
    val date=rowDate(row)
    val same=exact!=null&&exact.accountId==a.id&&Planning.day(exact)==row.date&&exact.journal().postings.singleOrNull{it.accountId==a.id}?.money==row.movement
    val reason=when{
     date<a.startAt||row.date>LocalDate.now()->"outside account period"
+    p.status==StatementMatchStatus.ADD&&sourceCounts[source(row)]!=1->"repeated row identity"
     p.status==StatementMatchStatus.ADD&&adjustments!=null&&date<=adjustments->"prior adjustment must be reconciled"
     p.status==StatementMatchStatus.ADD&&row.date in pending->"unresolved captured event"
     p.status==StatementMatchStatus.ADD&&source(row) in occupied&&!same->"source already exists"
@@ -54,7 +57,7 @@ object LocalStatementImport{
    }
    when{
     reason!=null->StatementMatchResult(row,StatementMatchStatus.REVIEW,reason=reason)
-    same&&p.status!=StatementMatchStatus.LINK&&rows.count{source(it)==source(row)}==1->StatementMatchResult(row,StatementMatchStatus.LINK,exact!!.id)
+    same&&p.status!=StatementMatchStatus.LINK&&sourceCounts[source(row)]==1->StatementMatchResult(row,StatementMatchStatus.LINK,exact!!.id)
     else->p.copy(row=row)
    }
   }

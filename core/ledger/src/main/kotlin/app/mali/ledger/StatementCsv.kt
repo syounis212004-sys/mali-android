@@ -20,7 +20,7 @@ data class StatementColumns(
   require(indices.all{it in 0..63}&&indices.distinct().size==indices.size)
  }
 }
-enum class StatementDateFormat(val pattern:String){ISO("uuuu-MM-dd"),DAY_MONTH_YEAR("dd/MM/uuuu"),MONTH_DAY_YEAR("MM/dd/uuuu")}
+enum class StatementDateFormat(val pattern:String){ISO("uuuu-MM-dd"),DAY_MONTH_YEAR("dd/MM/uuuu"),MONTH_DAY_YEAR("MM/dd/uuuu"),EXCEL_SERIAL("Excel serial")}
 data class StatementRow(val rowNumber:Int,val date:LocalDate,val movement:Money,val reference:String?,val balance:Money?,val description:String)
 
 object StatementCsv{
@@ -77,7 +77,7 @@ object StatementCsv{
  }
  fun decode(table:List<List<String>>,columns:StatementColumns,accountCurrency:Currency,format:StatementDateFormat=StatementDateFormat.ISO,headerRows:Int=1,excludedRows:Set<Int> = emptySet()):List<StatementRow>{
   require(table.size<=MAX_ROWS&&headerRows in 0..table.size&&excludedRows.all{it in 1..table.size})
-  val fmt=DateTimeFormatter.ofPattern(format.pattern,Locale.ROOT).withResolverStyle(ResolverStyle.STRICT)
+  val fmt=if(format==StatementDateFormat.EXCEL_SERIAL)null else DateTimeFormatter.ofPattern(format.pattern,Locale.ROOT).withResolverStyle(ResolverStyle.STRICT)
   return table.mapIndexedNotNull{index,row->
    val rowNumber=index+1
    if(index<headerRows||rowNumber in excludedRows)return@mapIndexedNotNull null
@@ -96,7 +96,8 @@ object StatementCsv{
    val reference=get(columns.reference).ifBlank{null}
    require(reference==null||reference.length<=150)
    val balance=get(columns.balance).ifBlank{null}?.let{Money.parse(it,currency)}
-   StatementRow(rowNumber,LocalDate.parse(get(columns.date),fmt),movement,reference,balance,get(columns.description).take(150))
+   val date=if(fmt==null){val serial=java.math.BigDecimal(get(columns.date)).intValueExact();require(serial in 61..2958465);LocalDate.of(1899,12,30).plusDays(serial.toLong())}else LocalDate.parse(get(columns.date),fmt)
+   StatementRow(rowNumber,date,movement,reference,balance,get(columns.description).take(150))
   }
  }
 }

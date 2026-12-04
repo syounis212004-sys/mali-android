@@ -21,6 +21,7 @@ import java.util.Locale
  var table by remember{mutableStateOf<List<List<String>>>(emptyList())}
  var account by remember{mutableStateOf(vm.snapshot.accounts.firstOrNull()?.id.orEmpty())}
  var delimiter by remember{mutableStateOf(",")}
+ var xlsx by remember{mutableStateOf(false)}
  var format by remember{mutableStateOf(StatementDateFormat.ISO)}
  var error by remember{mutableStateOf(false)}
  var loading by remember{mutableStateOf(false)}
@@ -32,7 +33,7 @@ import java.util.Locale
   if(uri!=null){loading=true;error=false;preview=null;table=emptyList()
    scope.launch{
     try{
-     val result=withContext(Dispatchers.IO){checkNotNull(ctx.contentResolver.openInputStream(uri)).bufferedReader(Charsets.UTF_8).use{StatementCsv.table(it,delimiter.single())}}
+     val result=withContext(Dispatchers.IO){checkNotNull(ctx.contentResolver.openInputStream(uri)).use{stream->if(xlsx)LocalXlsx.table(stream)else stream.bufferedReader(Charsets.UTF_8).use{StatementCsv.table(it,delimiter.single())}}}
      require(result.size>=2)
      table=result
      val headers=result.first().map{it.trim().lowercase(Locale.ROOT)}
@@ -42,11 +43,13 @@ import java.util.Locale
    }
   }
  }
- AlertDialog(onDismissRequest={if(!loading)close()},title={Text(vm.t("استيراد كشف CSV","Import CSV statement"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+ AlertDialog(onDismissRequest={if(!loading)close()},title={Text(vm.t("استيراد كشف حساب","Import statement"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text(vm.t("اختر الحساب ثم الملف المحلي. لا يتم رفع أي بيانات.","Select the account and local file. Nothing is uploaded."))
   Row(Modifier.horizontalScroll(rememberScrollState())){vm.snapshot.accounts.forEach{item->FilterChip(account==item.id,{account=item.id;preview=null},{Text(item.name+" "+item.currency)})}}
-  Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("," to "CSV ,",";" to "CSV ;","\t" to "TSV").forEach{(v,l)->FilterChip(delimiter==v,{delimiter=v;table=emptyList();preview=null},{Text(l)})}}
-  OutlinedButton(onClick={documentActive(true);picker.launch(arrayOf("text/*","application/csv","application/vnd.ms-excel","application/octet-stream"))},enabled=!loading){Text(vm.t("اختر الملف","Choose file"))}
+  Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){FilterChip(!xlsx,{xlsx=false;table=emptyList();preview=null},{Text("CSV")});FilterChip(xlsx,{xlsx=true;table=emptyList();preview=null},{Text("Excel XLSX")})}
+  if(xlsx)Text(vm.t("ورقة واحدة، قيم فقط دون معادلات. اختر Excel serial إذا كانت التواريخ أرقامًا.","Single sheet, values only. Select Excel serial if dates are numeric."))
+  if(!xlsx)Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("," to "CSV ,",";" to "CSV ;","\t" to "TSV").forEach{(v,l)->FilterChip(delimiter==v,{delimiter=v;table=emptyList();preview=null},{Text(l)})}}
+  OutlinedButton(onClick={documentActive(true);picker.launch(if(xlsx)arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","application/octet-stream")else arrayOf("text/*","application/csv","application/vnd.ms-excel","application/octet-stream"))},enabled=!loading){Text(vm.t("اختر الملف","Choose file"))}
   if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
   if(error)Text(vm.t("تعذر قراءة الكشف أو تعيين أعمدته. تحقق من الصيغة والتواريخ والمبالغ.","Could not read or map statement; check format, dates and amounts."),color=MaterialTheme.colorScheme.error)
   if(table.isNotEmpty()){
