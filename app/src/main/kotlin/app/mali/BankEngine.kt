@@ -20,6 +20,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
    val p=e.body?.let(BankParser::parse) as? BankResult.Candidate?:return null
    val link=mapping(s,e.sender,p,e.channel)?:return null
    val account=s.accounts.single{it.id==link.accountId}
+   if(e.received<account.startAt)return null
    return MappedBankEvent(e,p,link,account)
   }
   fun pair(s:Snapshot,e:BankEvent):BankPair?{
@@ -66,6 +67,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   val link=(parsed as? BankResult.Candidate)?.let{mapping(snap,sender,it,s.channel)}
   val a=snap.accounts.singleOrNull{it.id==link?.accountId}
   val candidate=parsed as? BankResult.Candidate
+  if(a!=null&&s.date<a.startAt)return AcceptOutcome.IGNORED
   val refKeys=if(a!=null&&candidate?.reference!=null){val r=checkNotNull(candidate.reference);(snap.senders.filter{it.accountId==a.id}.map{BankParser.referenceId(it.address,a.id,r)}+BankParser.referenceId("ACCOUNT",a.id,r)+BankParser.referenceId(sender,a.id,r)).toSet()}else emptySet()
   // A known matching reference is resolved atomically by the repository. Similarity alone never merges records.
   val similarLedger=a!=null&&candidate!=null&&snap.entries.any{entry->

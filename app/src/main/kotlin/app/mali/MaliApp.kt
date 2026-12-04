@@ -281,6 +281,8 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
 }
 @Composable private fun AccountDialog(vm:MaliViewModel,close:()->Unit){
  var name by remember{mutableStateOf("")};var opening by remember{mutableStateOf("")};var currency by remember{mutableStateOf("ILS")};var type by remember{mutableStateOf("BANK")}
+ var start by remember{mutableStateOf(LocalDate.now().toString())}
+ val startDay=runCatching{LocalDate.parse(start)}.getOrNull()
  AlertDialog(onDismissRequest=close,title={Text(vm.t("حساب جديد","New account"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text(vm.t("حسابات شائعة في فلسطين","Common accounts in Palestine"),style=MaterialTheme.typography.labelLarge)
   Choice(listOf("BOP" to vm.t("بنك فلسطين","Bank of Palestine"),"JAWAL" to vm.t("جوال باي","Jawwal Pay"),"PALPAY" to vm.t("بال باي","PalPay")),when(name){vm.t("بنك فلسطين","Bank of Palestine")->"BOP";vm.t("جوال باي","Jawwal Pay")->"JAWAL";vm.t("بال باي","PalPay")->"PALPAY";else->""}){p->
@@ -291,8 +293,10 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
   OutlinedTextField(name,{name=it.take(100)},label={Text(vm.t("اسم الحساب","Account name"))},singleLine=true,modifier=Modifier.testTag("accountName"))
   Text(vm.t("العملة","Currency"));Choice(Currency.entries.map{it.name to it.name},currency){currency=it}
   Text(vm.t("النوع","Type"));Choice(listOf("BANK","WALLET","CASH","DEBT").map{it to typeLabel(vm,it)},type){type=it}
-  OutlinedTextField(opening,{opening=it.take(40)},label={Text(vm.t("الرصيد الافتتاحي (سالب للدين)","Opening balance (negative for debt)"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,modifier=Modifier.testTag("opening"))
- }},confirmButton={TextButton(onClick={vm.addAccount(name,Currency.valueOf(currency),type,opening);close()},enabled=name.isNotBlank()&&!vm.busy,modifier=Modifier.testTag("saveAccount")){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
+  Text(vm.t("بداية سجل الحساب","Account start date"));Choice(listOf(LocalDate.now().toString() to vm.t("اليوم","Today"),LocalDate.now().withDayOfMonth(1).toString() to vm.t("بداية الشهر","Month start")).distinctBy{it.first},start){start=it}
+  OutlinedTextField(start,{start=it.take(10)},label={Text("YYYY-MM-DD")},singleLine=true)
+  OutlinedTextField(opening,{opening=it.take(40)},label={Text(vm.t("رصيد بداية التاريخ المحدد (سالب للدين)","Balance at start of selected date (negative for debt)"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,modifier=Modifier.testTag("opening"))
+ }},confirmButton={TextButton(onClick={vm.addAccount(name,Currency.valueOf(currency),type,opening,checkNotNull(startDay));close()},enabled=name.isNotBlank()&&startDay!=null&&startDay<=LocalDate.now()&&!vm.busy,modifier=Modifier.testTag("saveAccount")){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
 }
 @Composable private fun EntryDialog(vm:MaliViewModel,initialKind:String,close:()->Unit){
  val accounts=vm.snapshot.accounts;if(accounts.isEmpty()){LaunchedEffect(Unit){close()};return}

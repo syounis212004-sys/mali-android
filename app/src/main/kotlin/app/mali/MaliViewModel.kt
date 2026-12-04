@@ -391,12 +391,14 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
  fun redactBank(e:BankEvent){if(!locked)perform{withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).redact(e.id)};refresh()}}
  fun removeTemplate(r:BankTemplate){if(!locked)perform{withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).removeTemplate(r.id)};refresh()}}
  fun setRetention(days:Int){if(!locked)perform{require(days in 1..3650);retentionDays=days;prefs.edit().putInt("retentionDays",days).apply();withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).expire(System.currentTimeMillis()-days.toLong()*86400000L)};refresh()}}
- fun addAccount(name:String,currency:Currency,type:String,opening:String){
+ fun addAccount(name:String,currency:Currency,type:String,opening:String,startDay:LocalDate=LocalDate.now()){
   if(locked)return
   perform{
-   val a=Account(id(),name.trim(),currency.name,type)
+   require(startDay<=LocalDate.now())
+   val start=startDay.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+   val a=Account(id(),name.trim(),currency.name,type,start)
    val value=Money.parse(opening.ifBlank{"0"},currency)
-   val e=if(value.minor==0L)null else Entry(id(),a.id,null,Kind.OPENING.name,currency.name,value.minor,t("رصيد افتتاحي","Opening balance"),"",System.currentTimeMillis())
+   val e=if(value.minor==0L)null else Entry(id(),a.id,null,Kind.OPENING.name,currency.name,value.minor,t("رصيد افتتاحي","Opening balance"),"",start)
    withContext(Dispatchers.IO){checkNotNull(repo).addAccount(a,e)};refresh()
   }
  }
