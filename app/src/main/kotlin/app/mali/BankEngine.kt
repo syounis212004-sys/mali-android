@@ -69,7 +69,9 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   val refKeys=if(a!=null&&candidate?.reference!=null){val r=checkNotNull(candidate.reference);(snap.senders.filter{it.accountId==a.id}.map{BankParser.referenceId(it.address,a.id,r)}+BankParser.referenceId("ACCOUNT",a.id,r)+BankParser.referenceId(sender,a.id,r)).toSet()}else emptySet()
   // A known matching reference is resolved atomically by the repository. Similarity alone never merges records.
   val similarLedger=a!=null&&candidate!=null&&snap.entries.any{entry->
-   if(entry.accountId!=a.id||entry.currency!=candidate.amount.currency.name||entry.minor!=candidate.amount.minor||entry.kind !in matchingKinds(candidate.income)||kotlin.math.abs(entry.date-s.date)>600000L)return@any false
+   val cashFee=if(entry.kind=="TRANSFER"&&entry.source!=null)snap.activeEntries.singleOrNull{it.relatedId==entry.id&&it.kind=="EXPENSE"&&it.source==entry.source+":fee"}else null
+   val effectiveAmount=cashFee?.let{runCatching{Math.addExact(entry.minor,it.minor)}.getOrNull()}?:entry.minor
+   if(entry.accountId!=a.id||entry.currency!=candidate.amount.currency.name||effectiveAmount!=candidate.amount.minor||entry.kind !in matchingKinds(candidate.income)||kotlin.math.abs(entry.date-s.date)>600000L)return@any false
    val prior=snap.sms.firstOrNull{it.entryId==entry.id&&it.status=="POSTED"}
    prior?.referenceKey==null||refKeys.isEmpty()
   }

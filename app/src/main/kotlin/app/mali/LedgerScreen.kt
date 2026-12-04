@@ -46,6 +46,7 @@ private fun Money.decimal()=BigDecimal.valueOf(minor,currency.scale).toPlainStri
   item{
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={action="FX"},enabled=s.accounts.map{it.currency}.distinct().size>=2&&!vm.hidden&&!vm.busy,modifier=Modifier.weight(1f)){Text(vm.t("تحويل عملات","FX transfer"))};OutlinedButton(onClick={action="RATE"},enabled=!vm.hidden&&!vm.busy,modifier=Modifier.weight(1f)){Text(vm.t("سعر صرف","FX rate"))}}
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedButton(onClick={action="CATEGORY"},enabled=!vm.busy,modifier=Modifier.weight(1f)){Text(vm.t("تصنيف","Category"))};OutlinedButton(onClick={action="QUICK"},enabled=s.accounts.isNotEmpty()&&!vm.hidden&&!vm.busy,modifier=Modifier.weight(1f)){Text(vm.t("قالب سريع","Quick template"))}}
+   Button(onClick={action="CASH_EXCHANGE"},enabled=!vm.hidden&&!vm.busy&&s.accounts.any{a->a.type in setOf("BANK","WALLET")&&s.accounts.any{b->b.type=="CASH"&&b.currency==a.currency}},modifier=Modifier.fillMaxWidth()){Text(vm.t("سحب كاش بعمولة","Cash withdrawal with fee"))}
    if(!vm.hidden){
     val converted=runCatching{LedgerExtras.converted(s,Currency.ILS,LocalDate.now())}.getOrNull()
     Text(converted?.let{vm.t("الإجمالي بالشيكل: ","Total in ILS: ")+it.format()}?:vm.t("لا يوجد سعر صرف مؤرخ لكل العملات؛ الأرصدة مستقلة.","Missing dated exchange rates; balances stay separate."))
@@ -72,7 +73,40 @@ private fun Money.decimal()=BigDecimal.valueOf(minor,currency.scale).toPlainStri
  }
  if(action=="CATEGORY"||action=="RATE"||action=="QUICK"||action=="FX")LedgerActionDialog(vm,action){action=""}
  categoryEdit?.let{c->var chosen by remember(c.id){mutableStateOf(c.color)};AlertDialog(onDismissRequest={categoryEdit=null},title={Text(c.name)},text={CategoryColors(chosen){chosen=it}},confirmButton={TextButton(onClick={vm.advanced{it.categoryColor(c.id,chosen)};categoryEdit=null}){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick={categoryEdit=null}){Text(vm.t("إلغاء","Cancel"))}})}
+ if(action=="CASH_EXCHANGE")CashExchangeDialog(vm){action=""}
  if(action=="ENTRY")selected?.let{e->LedgerEntryDialog(vm,e){action="";selected=null}}
+}
+@Composable private fun CashExchangeDialog(vm:MaliViewModel,close:()->Unit){
+ val s=vm.snapshot
+ val sources=s.accounts.filter{a->a.type in setOf("BANK","WALLET")&&s.accounts.any{b->b.type=="CASH"&&b.currency==a.currency}}
+ var aId by remember{mutableStateOf(sources.firstOrNull()?.id.orEmpty())}
+ var bId by remember{mutableStateOf("")}
+ var total by remember{mutableStateOf("")}
+ var cash by remember{mutableStateOf("")}
+ var existing by remember{mutableStateOf("")}
+ val a=sources.firstOrNull{it.id==aId}
+ val c=a?.let{Currency.valueOf(it.currency)}
+ val targets=s.accounts.filter{it.type=="CASH"&&it.currency==a?.currency}
+ val b=targets.firstOrNull{it.id==bId}
+ val sent=c?.let{runCatching{Money.parse(total,it)}.getOrNull()}
+ val received=c?.let{runCatching{Money.parse(cash,it)}.getOrNull()}
+ val valid=sent!=null&&received!=null&&received.minor in 1..sent.minor&&b!=null
+ val possible=s.activeEntries.filter{it.kind=="UNCLASSIFIED_OUT"&&it.accountId==aId&&it.currency==a?.currency&&it.minor==sent?.minor&&it.category.isBlank()&&it.source!=null}.take(30)
+ val recent=possible.any{kotlin.math.abs(System.currentTimeMillis()-it.date)<=86400000L}
+ AlertDialog(onDismissRequest=close,title={Text(vm.t("سحب كاش بعمولة","Cash withdrawal with fee"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+  Text(vm.t("من البنك أو المحفظة","From bank or wallet"));Pick(sources.map{it.id to it.name},aId){aId=it;bId="";existing=""}
+  Text(vm.t("حساب الكاش","Cash account"));Pick(targets.map{it.id to it.name},bId){bId=it}
+  OutlinedTextField(total,{total=it.take(40);existing=""},label={Text(vm.t("المبلغ المحوّل","Total debited"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true)
+  OutlinedTextField(cash,{cash=it.take(40)},label={Text(vm.t("الكاش المستلم","Cash received"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true)
+  if(sent!=null&&received!=null&&received.minor in 1..sent.minor)Text(vm.t("العمولة: ","Fee: ")+vm.amount(sent+(-received)),fontWeight=FontWeight.Bold)
+  if(possible.isNotEmpty()){
+   Text(vm.t("هل سجل التطبيق التحويل مسبقًا؟","Was the debit already recorded?"))
+   Pick((if(recent)emptyList()else listOf("" to vm.t("حركة جديدة","New transaction")))+possible.map{e->e.id to (e.title+" · "+Planning.day(e))},existing){existing=it}
+   if(recent&&existing.isBlank())Text(vm.t("اختر الحركة المطابقة لتجنب خصم المبلغ مرتين.","Select the matching debit to avoid double posting."))
+  }
+ }},confirmButton={TextButton(enabled=valid&&!vm.busy&&!vm.hidden&&(!recent||existing.isNotBlank())&&(existing.isBlank()||possible.any{it.id==existing}),onClick={
+  vm.advanced{it.recordCashExchange(checkNotNull(a).id,checkNotNull(b).id,checkNotNull(sent),checkNotNull(received),existing.ifBlank{null})};close()
+ }){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
 }
 @Composable private fun LedgerActionDialog(vm:MaliViewModel,action:String,close:()->Unit){
  val s=vm.snapshot

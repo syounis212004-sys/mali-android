@@ -35,6 +35,30 @@ class LedgerExtras(private val db:MaliDatabase){
   check(repo.post(Entry(id(),to.id,null,Kind.FX_IN.name,to.currency,received.minor,title,"",now,groupId=group)))
   if(fee!=null)check(repo.post(Entry(id(),from.id,null,Kind.EXPENSE.name,from.currency,fee.minor,"Transfer fee","Bank fees",now,groupId=group)))
  }
+ /** Record a confirmed cash exchange, optionally reusing a previously captured debit. */
+ suspend fun recordCashExchange(fromId:String,cashId:String,debited:Money,received:Money,existingId:String?=null)=db.withTransaction{
+  val s=repo.snapshot()
+  val from=s.accounts.single{it.id==fromId};val cash=s.accounts.single{it.id==cashId}
+  require(from.id!=cash.id&&from.type in setOf("BANK","WALLET")&&cash.type=="CASH"&&from.currency==cash.currency&&debited.currency.name==from.currency&&received.currency==debited.currency&&received.minor in 1..debited.minor)
+  val now=System.currentTimeMillis()
+  val fee=Math.subtractExact(debited.minor,received.minor)
+  val old=existingId?.let{id->s.activeEntries.single{it.id==id}}
+  if(old!=null){
+   require(old.kind=="UNCLASSIFIED_OUT"&&old.accountId==from.id&&old.currency==from.currency&&old.minor==debited.minor&&old.category.isBlank()&&old.groupId==null&&old.relatedId==null&&old.source!=null&&s.entries.none{it.source==old.source+":fee"||it.relatedId==old.id}&&s.revisions.none{it.entryId==old.id})
+  }else{
+   require(s.activeEntries.none{it.accountId==from.id&&it.currency==from.currency&&it.kind=="UNCLASSIFIED_OUT"&&it.minor==debited.minor&&kotlin.math.abs(now-it.date)<=86400000L}){"Choose the existing debit instead"}
+  }
+  val source=old?.source?:"cash-exchange:"+id()
+  val transfer=if(old==null)Entry(id(),from.id,cash.id,"TRANSFER",from.currency,received.minor,"Cash withdrawal","",now,source) else old.copy(otherId=cash.id,kind="TRANSFER",minor=received.minor,title="Cash withdrawal",category="")
+  val feeEntry=if(fee>0L)Entry(id(),from.id,null,"EXPENSE",from.currency,fee,"Cash withdrawal fee","Bank fees",transfer.date,source+":fee",relatedId=transfer.id)else null
+  val next=s.entries.filter{it.id!=transfer.id}+listOfNotNull(transfer,feeEntry)
+  JournalRepository.validateSnapshot(s.copy(entries=next))
+  if(old!=null){
+   dao.insertRevision(EntryRevision(id(),old.id,EntryJson.encode(old).toString(),now,"CASH_EXCHANGE"))
+   dao.updateEntry(transfer)
+  }else dao.insertEntry(transfer)
+  if(feeEntry!=null)dao.insertEntry(feeEntry)
+ }
  suspend fun refund(originalId:String,amount:Money,title:String)=db.withTransaction{
   val s=repo.snapshot();val original=s.activeEntries.single{it.id==originalId}
   require(original.kind==Kind.EXPENSE.name&&original.groupId==null&&original.currency==amount.currency.name&&amount.minor>0&&s.splits.none{it.entryId==originalId})

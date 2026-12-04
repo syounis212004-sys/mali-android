@@ -43,7 +43,9 @@ class BankRepository(private val db:MaliDatabase){
    if(old!=null){
     val previous=dao.entries().firstOrNull{it.id==old.entryId}
     val oldFee=dao.entries().firstOrNull{it.source==old.id+":fee"}
-    val same=kotlin.math.abs(old.received-e.received)<=72L*3600000&&previous!=null&&previous.deletedAt==null&&(previous.kind==entry.kind||previous.kind=="INTERNAL_TRANSFER_OUT"&&entry.kind=="UNCLASSIFIED_OUT"||previous.kind=="INTERNAL_TRANSFER_IN"&&entry.kind=="UNCLASSIFIED_IN")&&previous.minor==entry.minor&&previous.currency==entry.currency&&previous.accountId==entry.accountId&&oldFee?.minor==fee?.minor
+    val ordinary=previous!=null&&(previous.kind==entry.kind||previous.kind=="INTERNAL_TRANSFER_OUT"&&entry.kind=="UNCLASSIFIED_OUT"||previous.kind=="INTERNAL_TRANSFER_IN"&&entry.kind=="UNCLASSIFIED_IN")&&previous.minor==entry.minor&&oldFee?.minor==fee?.minor
+    val cashExchange=previous!=null&&previous.kind=="TRANSFER"&&entry.kind=="UNCLASSIFIED_OUT"&&fee==null&&(oldFee==null||oldFee.relatedId==previous.id&&oldFee.deletedAt==null)&&runCatching{Math.addExact(previous.minor,oldFee?.minor?:0L)}.getOrNull()==entry.minor
+    val same=kotlin.math.abs(old.received-e.received)<=72L*3600000&&previous!=null&&previous.deletedAt==null&&(ordinary||cashExchange)&&previous.currency==entry.currency&&previous.accountId==entry.accountId
     dao.updateSms(if(same)e.copy(status="DUPLICATE",reason="reference",body=null,entryId=previous?.id,referenceKey=referenceKey)else e.copy(reason="reference conflict"))
     return@withTransaction false
    }

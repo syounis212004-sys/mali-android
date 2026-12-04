@@ -168,6 +168,7 @@ class JournalRepository(private val db:MaliDatabase){
  suspend fun post(e:Entry):Boolean=db.withTransaction{
   val s=read()
   if(e.source!=null&&s.entries.any{it.source==e.source})return@withTransaction false
+  require(e.kind !in setOf("INTERNAL_TRANSFER_OUT","INTERNAL_TRANSFER_IN")){"Paired transfers require atomic linking"}
   validateEntry(e,s.accounts)
   val next=s.entries+e
   validateTotals(s.accounts,next)
