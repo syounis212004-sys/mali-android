@@ -33,7 +33,8 @@ object LocalStatementImport{
     val p=ev.body?.let(BankParser::parse) as? app.mali.sms.BankResult.Candidate
     if(BankEngine.mapped(s,ev)?.account?.id==a.id)p?.reference?.let{BankParser.referenceId("ACCOUNT",a.id,it)} else null
    }.distinct()
-   val ref=if(e.source?.startsWith("statement:")==true)e.source.removePrefix("statement:")else refs.singleOrNull()?:events[e.id].orEmpty().mapNotNull{it.referenceKey}.distinct().singleOrNull()
+   val entrySource=e.source
+   val ref=if(entrySource?.startsWith("statement:")==true)entrySource.removePrefix("statement:")else refs.singleOrNull()?:events[e.id].orEmpty().mapNotNull{it.referenceKey}.distinct().singleOrNull()
    StatementExisting(e.id,Planning.day(e),movement,ref,reported)
   }
   val transformed=rows.map{it.copy(reference=sourceRef(it))}
