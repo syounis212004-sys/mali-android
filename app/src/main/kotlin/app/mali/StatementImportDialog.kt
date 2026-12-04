@@ -22,18 +22,20 @@ import java.util.Locale
  var account by remember{mutableStateOf(vm.snapshot.accounts.firstOrNull()?.id.orEmpty())}
  var delimiter by remember{mutableStateOf(",")}
  var mode by remember{mutableStateOf("CSV")}
+ var sheetNumber by remember{mutableStateOf("1")}
+ var confirmBalanceWarnings by remember{mutableStateOf(false)}
  var lang by remember{mutableStateOf("ara")}
  var ocr by remember{mutableStateOf(false)}
  var draft by remember{mutableStateOf("")}
  var modelVersion by remember{mutableIntStateOf(0)}
  val xlsx=mode=="XLSX"
- val needsDraft=mode in setOf("PDF","IMAGE","TEXT")
+ val needsDraft=mode in setOf("PDF","IMAGE","TEXT","JSON")
  var format by remember{mutableStateOf(StatementDateFormat.ISO)}
  var error by remember{mutableStateOf(false)}
  var loading by remember{mutableStateOf(false)}
  var preview by remember{mutableStateOf<LocalStatementPlan?>(null)}
  var official by remember{mutableStateOf(false)}
- LaunchedEffect(preview){official=false}
+ LaunchedEffect(preview){official=false;confirmBalanceWarnings=false}
  var mapping by remember{mutableStateOf<Map<String,String>>(emptyMap())}
  val a=vm.snapshot.accounts.firstOrNull{it.id==account}
  val modelPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
@@ -49,7 +51,7 @@ import java.util.Locale
       draft=withContext(Dispatchers.IO){when(mode){"PDF"->LocalDocuments.pdf(ctx,uri,ocr,lang);"IMAGE"->LocalDocuments.image(ctx,uri,lang);else->error("Paste text manually")}}
       require(draft.isNotBlank());return@launch
      }
-     val result=withContext(Dispatchers.IO){checkNotNull(ctx.contentResolver.openInputStream(uri)).use{stream->if(xlsx)LocalXlsx.table(stream)else stream.bufferedReader(Charsets.UTF_8).use{StatementCsv.table(it,delimiter.single())}}}
+     val result=withContext(Dispatchers.IO){checkNotNull(ctx.contentResolver.openInputStream(uri)).use{stream->if(xlsx)LocalXlsx.table(stream,checkNotNull(sheetNumber.toIntOrNull())-1)else stream.bufferedReader(Charsets.UTF_8).use{StatementCsv.table(it,delimiter.single())}}}
      require(result.size>=2)
      table=result
      val headers=result.first().map{it.trim().lowercase(Locale.ROOT)}
@@ -62,9 +64,9 @@ import java.util.Locale
  AlertDialog(onDismissRequest={if(!loading)close()},title={Text(vm.t("استيراد كشف حساب","Import statement"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text(vm.t("اختر الحساب ثم الملف المحلي. لا يتم رفع أي بيانات.","Select the account and local file. Nothing is uploaded."))
   Row(Modifier.horizontalScroll(rememberScrollState())){vm.snapshot.accounts.forEach{item->FilterChip(account==item.id,{account=item.id;preview=null},{Text(item.name+" "+item.currency)})}}
-  Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("CSV" to "CSV","XLSX" to "Excel XLSX","PDF" to "PDF","IMAGE" to vm.t("صورة OCR","Image OCR"),"TEXT" to vm.t("لصق نص","Paste text")).forEach{(v,label)->FilterChip(mode==v,{if(!loading){mode=v;table=emptyList();preview=null;draft=""}},{Text(label)},enabled=!loading)}}
-  if(xlsx)Text(vm.t("ورقة واحدة، قيم فقط دون معادلات. اختر Excel serial إذا كانت التواريخ أرقامًا.","Single sheet, values only. Select Excel serial if dates are numeric."))
-  if(!xlsx)Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("," to "CSV ,",";" to "CSV ;","\t" to "TSV").forEach{(v,l)->FilterChip(delimiter==v,{delimiter=v;table=emptyList();preview=null},{Text(l)})}}
+  Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("CSV" to "CSV","XLSX" to "Excel XLSX","PDF" to "PDF","IMAGE" to vm.t("صورة OCR","Image OCR"),"TEXT" to vm.t("لصق نص","Paste text"),"JSON" to vm.t("نتائج AI / JSON","AI results / JSON")).forEach{(v,label)->FilterChip(mode==v,{if(!loading){mode=v;table=emptyList();preview=null;draft=""}},{Text(label)},enabled=!loading)}}
+  if(xlsx){Text(vm.t("اختر رقم الورقة من ملف Excel. قيم فقط دون معادلات.","Select an Excel worksheet number. Values only, no formulas."));OutlinedTextField(sheetNumber,{sheetNumber=it.filter(Char::isDigit).take(2);table=emptyList();preview=null},label={Text(vm.t("رقم الورقة (يبدأ من 1)","Worksheet number (starts at 1)"))},singleLine=true,enabled=!loading)}
+  if(!xlsx&&mode!="JSON")Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("," to "CSV ,",";" to "CSV ;","\t" to "TSV").forEach{(v,l)->FilterChip(delimiter==v,{delimiter=v;table=emptyList();preview=null},{Text(l)})}}
   if(mode=="PDF")Row{Checkbox(ocr,{ocr=it},enabled=!loading);Text(vm.t("PDF مصور (OCR محلي)","Scanned PDF (offline OCR)"))}
   if(mode=="PDF"&&!ocr&&android.os.Build.VERSION.SDK_INT<35)Text(vm.t("استخراج PDF النصي يتطلب Android 15 فأحدث؛ فعّل OCR للإصدارات الأقدم.","Text extraction requires Android 15+; enable OCR on older versions."))
   if(mode=="IMAGE"||mode=="PDF"&&ocr){
@@ -74,13 +76,14 @@ import java.util.Locale
    OutlinedButton(onClick={documentActive(true);modelPicker.launch(arrayOf("application/octet-stream","*/*"))},enabled=!loading){Text(vm.t("تثبيت نموذج اللغة من ملف","Install language model from file"))}
    Text("github.com/tesseract-ocr/tessdata_fast/tree/4.1.0",style=MaterialTheme.typography.bodySmall)
   }
-  if(mode!="TEXT")OutlinedButton(onClick={documentActive(true);picker.launch(when(mode){"PDF"->arrayOf("application/pdf");"IMAGE"->arrayOf("image/*");"XLSX"->arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","application/octet-stream");else->arrayOf("text/*","application/csv","application/vnd.ms-excel","application/octet-stream")})},enabled=!loading){Text(vm.t("اختر الملف","Choose file"))}
+  if(mode !in setOf("TEXT","JSON"))OutlinedButton(onClick={documentActive(true);picker.launch(when(mode){"PDF"->arrayOf("application/pdf");"IMAGE"->arrayOf("image/*");"XLSX"->arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","application/octet-stream");else->arrayOf("text/*","application/csv","application/vnd.ms-excel","application/octet-stream")})},enabled=!loading){Text(vm.t("اختر الملف","Choose file"))}
   if(needsDraft){
-   Text(vm.t("صحّح النص وحوّله إلى صفوف CSV أو TSV مع عناوين. لا تُسجل نتائج OCR مباشرة.","Correct the text into CSV/TSV rows with headers. OCR results never post directly."))
+   if(mode=="JSON")Text(vm.t("الصق نتائج ChatGPT بصيغة MALI_STATEMENT_V1. راجع كل مبلغ مع الكشف الأصلي؛ لن تُنفذ اقتراحات الذكاء الاصطناعي تلقائيًا.","Paste ChatGPT results in MALI_STATEMENT_V1 format. Compare every amount with the original statement; AI suggestions never execute automatically."))else Text(vm.t("صحّح النص وحوّله إلى صفوف CSV أو TSV مع عناوين. لا تُسجل نتائج OCR مباشرة.","Correct the text into CSV/TSV rows with headers. OCR results never post directly."))
    OutlinedTextField(draft,{draft=it.take(180000);table=emptyList();preview=null},label={Text(vm.t("نص الكشف القابل للتصحيح","Editable statement text"))},modifier=Modifier.fillMaxWidth().heightIn(min=100.dp,max=230.dp),enabled=!loading)
-   OutlinedButton(enabled=draft.isNotBlank()&&!loading,onClick={
-    loading=true;error=false;preview=null;val text=draft;val separator=delimiter.single()
-    scope.launch{try{table=withContext(Dispatchers.Default){StatementCsv.table(text.reader(),separator).also{require(it.size>=2)}};mapping=emptyMap()}catch(e:CancellationException){throw e}catch(_:Exception){error=true}finally{loading=false}}
+   if(mode=="JSON")Text("""{"schema":"MALI_STATEMENT_V1","rows":[{"date":"2026-12-01","currency":"ILS","amount":"-12.50","description":"Example"}]}""",style=MaterialTheme.typography.bodySmall)
+   OutlinedButton(enabled=draft.isNotBlank()&&!loading&&(mode!="JSON"||a!=null),onClick={
+    loading=true;error=false;preview=null;val text=draft;val separator=delimiter.single();val structured=mode=="JSON";val selected=a
+    scope.launch{try{table=withContext(Dispatchers.Default){if(structured)StructuredStatement.table(text,Currency.valueOf(checkNotNull(selected).currency))else StatementCsv.table(text.reader(),separator).also{require(it.size>=2)}};mapping=if(structured)StructuredStatement.mapping else emptyMap();if(structured)format=StatementDateFormat.ISO}catch(e:CancellationException){throw e}catch(_:Exception){error=true}finally{loading=false}}
    }){Text(vm.t("تحويل إلى جدول","Convert to table"))}
   }
   if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -107,6 +110,12 @@ import java.util.Locale
   preview?.let{p->
    Text(vm.t("حركات جديدة: ","New: ")+p.entries.size+" • "+vm.t("مطابقة: ","Matched: ")+p.results.count{it.status==StatementMatchStatus.LINK}+" • "+vm.t("تحتاج تحققًا: ","Review: ")+p.results.count{it.status==StatementMatchStatus.REVIEW})
    p.results.take(20).forEach{r->Text(r.row.date.toString()+" • "+vm.amount(r.row.movement)+" • "+when(r.status){StatementMatchStatus.ADD->vm.t("جديدة","New");StatementMatchStatus.LINK->vm.t("مطابقة","Matched");StatementMatchStatus.REVIEW->vm.t("تحتاج تحققًا","Review")})}
+   val check=p.balanceCheck
+   if(check.checked>0)Text(vm.t("أزواج الأرصدة المفحوصة: ","Adjacent balances checked: ")+check.checked)
+   if(check.inconsistent.isNotEmpty()||!check.orderKnown){
+    Text(if(!check.orderKnown)vm.t("ترتيب الصفوف غير محسوم؛ لا يمكن التحقق من تسلسل الأرصدة.","Row order is unclear; balance continuity cannot be established.")else vm.t("اختلاف في تسلسل الأرصدة عند الصفوف: ","Balance sequence mismatch at rows: ")+check.inconsistent.take(12).joinToString(),color=MaterialTheme.colorScheme.error)
+    Row{Checkbox(confirmBalanceWarnings,{confirmBalanceWarnings=it});Text(vm.t("راجعت التسلسل مع المصدر الأصلي","I checked the sequence against the original source"))}
+   }
    if(p.corrections.isNotEmpty()){
     Text(vm.t("تصحيحات محتملة بمرجع مطابق: ","Possible exact-reference corrections: ")+p.corrections.size)
     p.corrections.take(10).forEach{c->val e=p.expected.entries.single{it.id==c.entryId};val currency=Currency.valueOf(e.currency);Text(vm.amount(Money(currency,c.oldMinor))+" → "+vm.amount(Money(currency,c.newMinor)))}
@@ -114,5 +123,5 @@ import java.util.Locale
    }
    Text(vm.t("لا تُعدّل العمليات الملتبسة تلقائيًا، ولا تعالج التسويات السابقة دون مراجعة.","Ambiguous records and prior adjustments are not silently overwritten."))
   }
- }},confirmButton={TextButton(enabled=preview?.let{it.entries.isNotEmpty()||official&&it.corrections.isNotEmpty()}==true&&!loading&&!vm.busy&&!vm.hidden,onClick={val p=checkNotNull(preview);val corrections=if(official)p.corrections else emptyList();vm.advanced{it.applyStatement(p.expected,p.entries,corrections)};close()}){Text(vm.t("اعتماد الحركات المؤكدة","Apply confirmed movements"))}},dismissButton={TextButton(onClick=close,enabled=!loading){Text(vm.t("إغلاق","Close"))}})
+ }},confirmButton={TextButton(enabled=preview?.let{(it.entries.isNotEmpty()||official&&it.corrections.isNotEmpty())&&(confirmBalanceWarnings||it.balanceCheck.orderKnown&&it.balanceCheck.inconsistent.isEmpty())}==true&&!loading&&!vm.busy&&!vm.hidden,onClick={val p=checkNotNull(preview);val corrections=if(official)p.corrections else emptyList();vm.advanced{it.applyStatement(p.expected,p.entries,corrections)};close()}){Text(vm.t("اعتماد الحركات المؤكدة","Apply confirmed movements"))}},dismissButton={TextButton(onClick=close,enabled=!loading){Text(vm.t("إغلاق","Close"))}})
 }

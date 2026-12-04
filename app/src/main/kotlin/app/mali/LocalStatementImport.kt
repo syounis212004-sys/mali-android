@@ -6,7 +6,7 @@ import app.mali.sms.BankParser
 import java.time.*
 import java.util.Locale
 import java.util.UUID
-data class LocalStatementPlan(val expected:Snapshot,val results:List<StatementMatchResult>,val entries:List<Entry>,val corrections:List<StatementCorrection> = emptyList())
+data class LocalStatementPlan(val expected:Snapshot,val results:List<StatementMatchResult>,val entries:List<Entry>,val corrections:List<StatementCorrection> = emptyList(),val balanceCheck:StatementBalanceCheck=StatementBalanceCheck(0,emptyList(),true))
 object LocalStatementImport{
  private fun rowDate(row:StatementRow)=row.date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
  fun plan(s:Snapshot,a:Account,rows:List<StatementRow>):LocalStatementPlan{
@@ -78,6 +78,6 @@ object LocalStatementImport{
    if(e.source!="statement:"+ref&&events[e.id].orEmpty().none{it.referenceKey==ref})return@mapNotNull null
    StatementCorrection(e.id,e.minor,kotlin.math.abs(signed),ref)
   }.distinctBy{it.entryId}
-  return LocalStatementPlan(s,result,entries,corrections)
+  return LocalStatementPlan(s,result,entries,corrections,StatementBalances.inspect(rows))
  }
 }

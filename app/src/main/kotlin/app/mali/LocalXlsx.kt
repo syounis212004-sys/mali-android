@@ -4,7 +4,7 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.*
 import java.util.zip.ZipInputStream
 
-/** Read a bounded, single-sheet XLSX without formula execution or extracting files. */
+/** Read a selected sheet of a bounded XLSX without formula execution or extracting files. */
 object LocalXlsx{
  private const val LIMIT=16*1024*1024
  private fun parser(bytes:ByteArray):XmlPullParser{
@@ -17,7 +17,7 @@ object LocalXlsx{
   val p=parser(bytes)
   while(p.eventType!=XmlPullParser.END_DOCUMENT){handle(p);p.next()}
  }
- fun table(input:InputStream):List<List<String>>{
+ fun table(input:InputStream,sheetIndex:Int=0):List<List<String>>{
   val files=mutableMapOf<String,ByteArray>();var total=0;var count=0
   ZipInputStream(input.buffered()).use{zip->
    while(true){
@@ -39,9 +39,9 @@ object LocalXlsx{
    if(p.name=="workbookPr")require(attr(p,"date1904") !in setOf("1","true")){"1904 date system is not supported"}
    if(p.name=="sheet")sheets.add(checkNotNull(attr(p,"id")))
   }}
-  require(sheets.size==1){"Export a single-sheet workbook"}
+  require(sheets.size in 1..32&&sheetIndex in sheets.indices){"Choose a valid worksheet number"}
   var target:String?=null
-  events(checkNotNull(files["xl/_rels/workbook.xml.rels"])){p->if(p.eventType==XmlPullParser.START_TAG&&p.name=="Relationship"&&attr(p,"Id")==sheets.single()){
+  events(checkNotNull(files["xl/_rels/workbook.xml.rels"])){p->if(p.eventType==XmlPullParser.START_TAG&&p.name=="Relationship"&&attr(p,"Id")==sheets[sheetIndex]){
    require(attr(p,"TargetMode")!="External"&&attr(p,"Type")?.endsWith("/worksheet")==true)
    val t=checkNotNull(attr(p,"Target"))
    require(!t.contains("..")&&!t.contains('\\'))
