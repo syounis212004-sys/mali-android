@@ -1,0 +1,77 @@
+package app.mali
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import app.mali.data.*
+import app.mali.ledger.*
+import app.mali.money.*
+import kotlinx.coroutines.*
+import java.util.Locale
+
+@Composable fun StatementImportDialog(vm:MaliViewModel,documentActive:(Boolean)->Unit,close:()->Unit){
+ val ctx=LocalContext.current;val scope=rememberCoroutineScope()
+ var table by remember{mutableStateOf<List<List<String>>>(emptyList())}
+ var account by remember{mutableStateOf(vm.snapshot.accounts.firstOrNull()?.id.orEmpty())}
+ var delimiter by remember{mutableStateOf(",")}
+ var format by remember{mutableStateOf(StatementDateFormat.ISO)}
+ var error by remember{mutableStateOf(false)}
+ var loading by remember{mutableStateOf(false)}
+ var preview by remember{mutableStateOf<LocalStatementPlan?>(null)}
+ var mapping by remember{mutableStateOf<Map<String,String>>(emptyMap())}
+ val a=vm.snapshot.accounts.firstOrNull{it.id==account}
+ val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+  documentActive(false)
+  if(uri!=null){loading=true;error=false;preview=null;table=emptyList()
+   scope.launch{
+    try{
+     val result=withContext(Dispatchers.IO){checkNotNull(ctx.contentResolver.openInputStream(uri)).bufferedReader(Charsets.UTF_8).use{StatementCsv.table(it,delimiter.single())}}
+     require(result.size>=2)
+     table=result
+     val headers=result.first().map{it.trim().lowercase(Locale.ROOT)}
+     val aliases=mapOf("date" to listOf("date","التاريخ"),"currency" to listOf("currency","العملة"),"signed" to listOf("amount","المبلغ"),"debit" to listOf("debit","مدين","خصم"),"credit" to listOf("credit","دائن","إيداع"),"reference" to listOf("reference","مرجع","رقم العملية"),"balance" to listOf("balance","الرصيد"),"description" to listOf("description","الوصف","البيان"))
+     mapping=aliases.mapValues{(_,values)->headers.withIndex().filter{it.value in values}.singleOrNull()?.let{(it.index+1).toString()}.orEmpty()}
+    }catch(e:CancellationException){throw e}catch(_:Exception){error=true}finally{loading=false}
+   }
+  }
+ }
+ AlertDialog(onDismissRequest={if(!loading)close()},title={Text(vm.t("استيراد كشف CSV","Import CSV statement"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+  Text(vm.t("اختر الحساب ثم الملف المحلي. لا يتم رفع أي بيانات.","Select the account and local file. Nothing is uploaded."))
+  Row(Modifier.horizontalScroll(rememberScrollState())){vm.snapshot.accounts.forEach{item->FilterChip(account==item.id,{account=item.id;preview=null},{Text(item.name+" "+item.currency)})}}
+  Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("," to "CSV ,",";" to "CSV ;","\t" to "TSV").forEach{(v,l)->FilterChip(delimiter==v,{delimiter=v;table=emptyList();preview=null},{Text(l)})}}
+  OutlinedButton(onClick={documentActive(true);picker.launch(arrayOf("text/*","application/csv","application/vnd.ms-excel","application/octet-stream"))},enabled=!loading){Text(vm.t("اختر الملف","Choose file"))}
+  if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
+  if(error)Text(vm.t("تعذر قراءة الكشف أو تعيين أعمدته. تحقق من الصيغة والتواريخ والمبالغ.","Could not read or map statement; check format, dates and amounts."),color=MaterialTheme.colorScheme.error)
+  if(table.isNotEmpty()){
+   Text(vm.t("أرقام الأعمدة من 1؛ اترك الحقول الاختيارية فارغة.","Column numbers start at 1; optional fields may be blank."))
+   Text(table.first().mapIndexed{i,v->(i+1).toString()+": "+v.take(40)}.joinToString(" • "))
+   val labels=listOf("date" to vm.t("التاريخ","Date"),"currency" to vm.t("العملة","Currency"),"signed" to vm.t("المبلغ الموقّع (+/-)","Signed amount (+/-)"),"debit" to vm.t("الخصم","Debit"),"credit" to vm.t("الإيداع","Credit"),"reference" to vm.t("المرجع","Reference"),"balance" to vm.t("الرصيد","Balance"),"description" to vm.t("الوصف","Description"))
+   labels.chunked(2).forEach{pair->Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){pair.forEach{(k,l)->OutlinedTextField(mapping[k].orEmpty(),{mapping=mapping+(k to it.filter(Char::isDigit).take(2));preview=null},label={Text(l)},modifier=Modifier.weight(1f),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true)}}}
+   Row(Modifier.horizontalScroll(rememberScrollState())){StatementDateFormat.entries.forEach{f->FilterChip(format==f,{format=f;preview=null},{Text(f.pattern)})}}
+   Text(vm.t("إما عمود مبلغ موقّع أو عمودان خصم وإيداع. الصف الأول عناوين.","Use either signed amount or debit and credit columns. First row contains headers."))
+   OutlinedButton(enabled=a!=null&&!loading,onClick={
+    loading=true;error=false;preview=null
+    val snapshot=vm.snapshot;val selected=checkNotNull(a);val captured=table;val selectedFormat=format;val selectedMapping=mapping
+    scope.launch{try{
+     preview=withContext(Dispatchers.Default){
+      fun index(key:String)=selectedMapping[key]?.toIntOrNull()?.minus(1)
+      val cols=StatementColumns(checkNotNull(index("date")),index("currency"),index("signed"),index("debit"),index("credit"),index("reference"),index("balance"),index("description"))
+      LocalStatementImport.plan(snapshot,selected,StatementCsv.decode(captured,cols,Currency.valueOf(selected.currency),selectedFormat))
+     }
+    }catch(e:CancellationException){throw e}catch(_:Exception){error=true}finally{loading=false}}
+   }){Text(vm.t("معاينة المطابقة","Preview matching"))}
+  }
+  preview?.let{p->
+   Text(vm.t("حركات جديدة: ","New: ")+p.entries.size+" • "+vm.t("مطابقة: ","Matched: ")+p.results.count{it.status==StatementMatchStatus.LINK}+" • "+vm.t("تحتاج تحققًا: ","Review: ")+p.results.count{it.status==StatementMatchStatus.REVIEW})
+   p.results.take(20).forEach{r->Text(r.row.date.toString()+" • "+vm.amount(r.row.movement)+" • "+when(r.status){StatementMatchStatus.ADD->vm.t("جديدة","New");StatementMatchStatus.LINK->vm.t("مطابقة","Matched");StatementMatchStatus.REVIEW->vm.t("تحتاج تحققًا","Review")})}
+   Text(vm.t("تضاف الحركات الجديدة فقط. لا تُعدّل العمليات المتعارضة تلقائيًا.","Only new movements are added. Conflicting records are not silently changed."))
+  }
+ }},confirmButton={TextButton(enabled=preview?.entries?.isNotEmpty()==true&&!loading&&!vm.busy&&!vm.hidden,onClick={val p=checkNotNull(preview);vm.advanced{it.applyStatement(p.expected,p.entries)};close()}){Text(vm.t("استيراد الجديدة","Import new"))}},dismissButton={TextButton(onClick=close,enabled=!loading){Text(vm.t("إغلاق","Close"))}})
+}

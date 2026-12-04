@@ -70,6 +70,14 @@ class LedgerExtras(private val db:MaliDatabase){
   check(repo.post(Entry(id(),a.id,null,Kind.BALANCE_ADJUSTMENT.name,a.currency,delta,"Balance adjustment","",now,notes="Previous: "+expected.minor+"; confirmed: "+actual.minor)))
   true
  }
+ /** Apply an explicitly previewed import only against the unchanged encrypted ledger. */
+ suspend fun applyStatement(expected:Snapshot,entries:List<Entry>)=db.withTransaction{
+  val current=repo.snapshot()
+  require(current==expected){"Ledger changed; reopen statement preview"}
+  require(entries.size<=50000&&entries.all{it.kind in setOf("UNCLASSIFIED_IN","UNCLASSIFIED_OUT")&&it.source?.startsWith("statement:")==true})
+  JournalRepository.validateSnapshot(current.copy(entries=current.entries+entries))
+  entries.forEach{dao.insertEntry(it)}
+ }
  suspend fun refund(originalId:String,amount:Money,title:String)=db.withTransaction{
   val s=repo.snapshot();val original=s.activeEntries.single{it.id==originalId}
   require(original.kind==Kind.EXPENSE.name&&original.groupId==null&&original.currency==amount.currency.name&&amount.minor>0&&s.splits.none{it.entryId==originalId})

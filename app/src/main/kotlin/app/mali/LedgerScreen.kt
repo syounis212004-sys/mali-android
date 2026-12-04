@@ -22,7 +22,7 @@ private fun Money.decimal()=BigDecimal.valueOf(minor,currency.scale).toPlainStri
 @Composable private fun Pick(options:List<Pair<String,String>>,selected:String,choose:(String)->Unit){
  Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){options.forEach{(k,v)->FilterChip(selected==k,{choose(k)},{Text(v)})}}
 }
-@Composable fun LedgerScreen(vm:MaliViewModel){
+@Composable fun LedgerScreen(vm:MaliViewModel,documentActive:(Boolean)->Unit={}){
  val s=vm.snapshot
  var action by remember{mutableStateOf("")}
  var selected by remember{mutableStateOf<Entry?>(null)}
@@ -46,6 +46,7 @@ private fun Money.decimal()=BigDecimal.valueOf(minor,currency.scale).toPlainStri
   item{
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={action="FX"},enabled=s.accounts.map{it.currency}.distinct().size>=2&&!vm.hidden&&!vm.busy,modifier=Modifier.weight(1f)){Text(vm.t("تحويل عملات","FX transfer"))};OutlinedButton(onClick={action="RATE"},enabled=!vm.hidden&&!vm.busy,modifier=Modifier.weight(1f)){Text(vm.t("سعر صرف","FX rate"))}}
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedButton(onClick={action="CATEGORY"},enabled=!vm.busy,modifier=Modifier.weight(1f)){Text(vm.t("تصنيف","Category"))};OutlinedButton(onClick={action="QUICK"},enabled=s.accounts.isNotEmpty()&&!vm.hidden&&!vm.busy,modifier=Modifier.weight(1f)){Text(vm.t("قالب سريع","Quick template"))}}
+   OutlinedButton(onClick={action="STATEMENT"},enabled=!vm.hidden&&!vm.busy&&s.accounts.isNotEmpty(),modifier=Modifier.fillMaxWidth()){Text(vm.t("استيراد كشف حساب","Import statement"))}
    Button(onClick={action="CASH_EXCHANGE"},enabled=!vm.hidden&&!vm.busy&&s.accounts.any{a->a.type in setOf("BANK","WALLET")&&s.accounts.any{b->b.type=="CASH"&&b.currency==a.currency}},modifier=Modifier.fillMaxWidth()){Text(vm.t("سحب كاش بعمولة","Cash withdrawal with fee"))}
    if(!vm.hidden){
     val converted=runCatching{LedgerExtras.converted(s,Currency.ILS,LocalDate.now())}.getOrNull()
@@ -73,6 +74,7 @@ private fun Money.decimal()=BigDecimal.valueOf(minor,currency.scale).toPlainStri
  }
  if(action=="CATEGORY"||action=="RATE"||action=="QUICK"||action=="FX")LedgerActionDialog(vm,action){action=""}
  categoryEdit?.let{c->var chosen by remember(c.id){mutableStateOf(c.color)};AlertDialog(onDismissRequest={categoryEdit=null},title={Text(c.name)},text={CategoryColors(chosen){chosen=it}},confirmButton={TextButton(onClick={vm.advanced{it.categoryColor(c.id,chosen)};categoryEdit=null}){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick={categoryEdit=null}){Text(vm.t("إلغاء","Cancel"))}})}
+ if(action=="STATEMENT"&&!vm.hidden)StatementImportDialog(vm,documentActive){action=""}
  if(action=="CASH_EXCHANGE")CashExchangeDialog(vm){action=""}
  if(action=="ENTRY")selected?.let{e->LedgerEntryDialog(vm,e){action="";selected=null}}
 }

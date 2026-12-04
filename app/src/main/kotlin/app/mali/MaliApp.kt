@@ -119,7 +119,7 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
         Page.BUDGET->BudgetList(vm)
         Page.MORE->Settings(vm,{navigate(Page.LAB)},{navigate(Page.BANK)},{navigate(Page.LEDGER)},{navigate(Page.SECURITY)},{navigate(Page.PLANNING)},{navigate(Page.REPORTS)},{navigate(Page.RECEIPTS)},{navigate(Page.BUDGET)},{navigate(Page.UPDATES)},documentActive)
         Page.BANK->BankScreen(vm)
-        Page.LEDGER->LedgerScreen(vm)
+        Page.LEDGER->LedgerScreen(vm,documentActive)
         Page.SECURITY->SecurityScreen(vm)
         Page.PLANNING->PlanningScreen(vm)
         Page.REPORTS->ReportScreen(vm,documentActive)
