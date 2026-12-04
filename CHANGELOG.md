@@ -1,4 +1,12 @@
 # Changelog
+## 2.0.0 — release candidate
+- 32 currencies, explicit unknown inflows/outflows, account start dates, protected ledger restart and reversible balance settlements.
+- Opt-in SMS and notification automation, aggregate exception alerts, paired internal transfers, separate fees and cash exchange.
+- People, separate receivable/payable accounts, link existing bank transactions instead of duplicating them.
+- CSV/TSV, selected XLSX worksheets, local PDF/image OCR, editable text and strict structured JSON imports; review and reconcile before posting.
+- Signed independent data-only parser packs and local learning from independently balance-confirmed events.
+- Quick-entry calculator, optional on-device voice drafts, privacy-aware manual report sharing and updated navigation.
+- Release candidate: verify exact-commit Android CI, encrypted migrations and signed release; real institutional formats and OCR accuracy require device fixtures. Legacy XLS and formula evaluation are not supported. No automatic publication or financial data transmission.
 ## 1.3.0 — development preview
 - Opt-in HTTPS update center, bounded APK download and checksum/signing identity verification; local APK fallback.
 - Public release publishing after explicit protected CI dispatch and all gates; no automatic data transmission.

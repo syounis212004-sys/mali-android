@@ -32,20 +32,24 @@ object LocalDocuments{
    while(true){val n=input.read(buffer);if(n<0)break;require(out.size()+n<=model.size);out.write(buffer,0,n)}
    out.toByteArray()
   }
-  require(bytes.size==model.size)
-  val digest=MessageDigest.getInstance("SHA-1")
-  digest.update(("blob "+bytes.size+"\u0000").toByteArray(Charsets.UTF_8));digest.update(bytes)
-  require(digest.digest().joinToString(""){"%02x".format(it)}==model.gitSha){"Unapproved language model"}
+  require(verified(bytes,model)){"Unapproved language model"}
   val atomic=AtomicFile(File(dir,lang+".traineddata"));val stream=atomic.startWrite()
   try{stream.write(bytes);atomic.finishWrite(stream)}catch(e:Exception){atomic.failWrite(stream);throw e}
  }
+ private fun verified(bytes:ByteArray,model:Model):Boolean{
+  if(bytes.size!=model.size)return false
+  val digest=MessageDigest.getInstance("SHA-1")
+  digest.update(("blob "+bytes.size+"\u0000").toByteArray(Charsets.UTF_8));digest.update(bytes)
+  return digest.digest().joinToString(""){"%02x".format(it)}==model.gitSha
+ }
  private fun engine(ctx:Context,lang:String):TessBaseAPI{
   require(lang in models&&modelReady(ctx,lang)){"Install the language model first"}
+  require(verified(File(root(ctx),"tessdata/"+lang+".traineddata").readBytes(),models.getValue(lang))){"Invalid local language model"}
   val api=TessBaseAPI()
   try{check(api.init(root(ctx).absolutePath,lang,TessBaseAPI.OEM_LSTM_ONLY));return api}catch(e:Exception){api.recycle();throw e}
  }
  private fun recognize(api:TessBaseAPI,bitmap:Bitmap):String{
-  api.setImage(bitmap);return api.getUTF8Text().orEmpty().take(MAX_TEXT)
+  api.setImage(bitmap);return api.getUTF8Text().orEmpty().also{require(it.length<=MAX_TEXT){"OCR text exceeds the safe limit"}}
  }
  fun image(ctx:Context,uri:Uri,lang:String):String{
   val size=ctx.contentResolver.openAssetFileDescriptor(uri,"r")?.use{it.length}?:-1

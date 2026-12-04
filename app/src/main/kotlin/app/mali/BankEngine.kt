@@ -25,7 +25,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   }
   fun pair(s:Snapshot,e:BankEvent):BankPair?{
    val a=mapped(s,e)?.takeIf{it.parsed.transfer&&it.event.status=="REVIEW"}?:return null
-   val others=s.sms.filter{it.status=="REVIEW"&&it.reason!="manual review"}.mapNotNull{mapped(s,it)}.filter{it.parsed.transfer}
+   val others=s.sms.filter{it.status=="REVIEW"}.mapNotNull{mapped(s,it)}.filter{it.parsed.transfer}
    val b=TransferMatch.unique(a.transferCandidate(),others.map{it.transferCandidate()})?:return null
    val match=others.single{it.event.id==b.id}
    val pair=if(a.parsed.income)BankPair(match,a)else BankPair(a,match)
@@ -183,7 +183,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   if(allowLearned&&event.reason in setOf("direction","ready")&&(p.reference.isNullOrBlank()||event.reason=="direction"&&event.body?.let(BankParser::parse) !is BankResult.Review))return false
   if(!m.sender.auto||p.refund||p.fee!=null||snap.templates.any{it.id==event.patternKey&&it.blocked})return false
   val statementConflict=snap.entries.any{it.source?.startsWith("statement:")==true&&it.accountId==m.account.id&&(it.source=="statement:"+p.reference?.let{ref->BankParser.referenceId("ACCOUNT",m.account.id,ref)}||it.currency==m.account.currency&&it.minor==p.amount.minor&&it.kind in matchingKinds(p.income)&&Planning.day(it)==java.time.Instant.ofEpochMilli(event.received).atZone(java.time.ZoneId.systemDefault()).toLocalDate())}
-  val ambiguous=statementConflict||snap.entries.any{it.currency==p.amount.currency.name&&it.minor==p.amount.minor&&(it.accountId==m.account.id&&it.kind in matchingKinds(p.income)||debtLeg(it,m.account.id,p.income))&&kotlin.math.abs(it.date-event.received)<=600000L&&p.reference==null}||
+  val ambiguous=statementConflict||snap.entries.any{entry->entry.currency==p.amount.currency.name&&entry.minor==p.amount.minor&&(entry.accountId==m.account.id&&entry.kind in matchingKinds(p.income)||debtLeg(entry,m.account.id,p.income))&&kotlin.math.abs(entry.date-event.received)<=600000L&&(p.reference==null||snap.sms.none{it.entryId==entry.id&&it.status=="POSTED"&&it.referenceKey!=null})}||
    snap.sms.any{other->other.id!=event.id&&other.status=="REVIEW"&&kotlin.math.abs(other.received-event.received)<=600000L&&mapped(snap,other)?.let{it.account.id==m.account.id&&it.parsed.amount==p.amount&&it.parsed.income==p.income&&(p.reference==null||it.parsed.reference==null)}==true}
   if(ambiguous)return false
   val posted=confirm(event,m.account,p.amount,p.income,p.merchant.ifBlank{"Bank transaction"},if(p.transfer)"" else suggestedCategory(snap,event,p),false,externalTransfer=p.transfer)
