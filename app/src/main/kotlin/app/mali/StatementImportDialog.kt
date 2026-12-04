@@ -21,18 +21,32 @@ import java.util.Locale
  var table by remember{mutableStateOf<List<List<String>>>(emptyList())}
  var account by remember{mutableStateOf(vm.snapshot.accounts.firstOrNull()?.id.orEmpty())}
  var delimiter by remember{mutableStateOf(",")}
- var xlsx by remember{mutableStateOf(false)}
+ var mode by remember{mutableStateOf("CSV")}
+ var lang by remember{mutableStateOf("ara")}
+ var ocr by remember{mutableStateOf(false)}
+ var draft by remember{mutableStateOf("")}
+ var modelVersion by remember{mutableIntStateOf(0)}
+ val xlsx=mode=="XLSX"
+ val needsDraft=mode in setOf("PDF","IMAGE","TEXT")
  var format by remember{mutableStateOf(StatementDateFormat.ISO)}
  var error by remember{mutableStateOf(false)}
  var loading by remember{mutableStateOf(false)}
  var preview by remember{mutableStateOf<LocalStatementPlan?>(null)}
  var mapping by remember{mutableStateOf<Map<String,String>>(emptyMap())}
  val a=vm.snapshot.accounts.firstOrNull{it.id==account}
+ val modelPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+  documentActive(false)
+  if(uri!=null){loading=true;error=false;val selected=lang;scope.launch{try{withContext(Dispatchers.IO){LocalDocuments.install(ctx,uri,selected)};modelVersion++}catch(e:CancellationException){throw e}catch(_:Exception){error=true}finally{loading=false}}}
+ }
  val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
   documentActive(false)
   if(uri!=null){loading=true;error=false;preview=null;table=emptyList()
    scope.launch{
     try{
+     if(needsDraft){
+      draft=withContext(Dispatchers.IO){when(mode){"PDF"->LocalDocuments.pdf(ctx,uri,ocr,lang);"IMAGE"->LocalDocuments.image(ctx,uri,lang);else->error("Paste text manually")}}
+      require(draft.isNotBlank());return@launch
+     }
      val result=withContext(Dispatchers.IO){checkNotNull(ctx.contentResolver.openInputStream(uri)).use{stream->if(xlsx)LocalXlsx.table(stream)else stream.bufferedReader(Charsets.UTF_8).use{StatementCsv.table(it,delimiter.single())}}}
      require(result.size>=2)
      table=result
@@ -46,10 +60,27 @@ import java.util.Locale
  AlertDialog(onDismissRequest={if(!loading)close()},title={Text(vm.t("استيراد كشف حساب","Import statement"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text(vm.t("اختر الحساب ثم الملف المحلي. لا يتم رفع أي بيانات.","Select the account and local file. Nothing is uploaded."))
   Row(Modifier.horizontalScroll(rememberScrollState())){vm.snapshot.accounts.forEach{item->FilterChip(account==item.id,{account=item.id;preview=null},{Text(item.name+" "+item.currency)})}}
-  Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){FilterChip(!xlsx,{xlsx=false;table=emptyList();preview=null},{Text("CSV")});FilterChip(xlsx,{xlsx=true;table=emptyList();preview=null},{Text("Excel XLSX")})}
+  Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("CSV" to "CSV","XLSX" to "Excel XLSX","PDF" to "PDF","IMAGE" to vm.t("صورة OCR","Image OCR"),"TEXT" to vm.t("لصق نص","Paste text")).forEach{(v,label)->FilterChip(mode==v,{if(!loading){mode=v;table=emptyList();preview=null;draft=""}},{Text(label)},enabled=!loading)}}
   if(xlsx)Text(vm.t("ورقة واحدة، قيم فقط دون معادلات. اختر Excel serial إذا كانت التواريخ أرقامًا.","Single sheet, values only. Select Excel serial if dates are numeric."))
   if(!xlsx)Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("," to "CSV ,",";" to "CSV ;","\t" to "TSV").forEach{(v,l)->FilterChip(delimiter==v,{delimiter=v;table=emptyList();preview=null},{Text(l)})}}
-  OutlinedButton(onClick={documentActive(true);picker.launch(if(xlsx)arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","application/octet-stream")else arrayOf("text/*","application/csv","application/vnd.ms-excel","application/octet-stream"))},enabled=!loading){Text(vm.t("اختر الملف","Choose file"))}
+  if(mode=="PDF")Row{Checkbox(ocr,{ocr=it},enabled=!loading);Text(vm.t("PDF مصور (OCR محلي)","Scanned PDF (offline OCR)"))}
+  if(mode=="PDF"&&!ocr&&android.os.Build.VERSION.SDK_INT<35)Text(vm.t("استخراج PDF النصي يتطلب Android 15 فأحدث؛ فعّل OCR للإصدارات الأقدم.","Text extraction requires Android 15+; enable OCR on older versions."))
+  if(mode=="IMAGE"||mode=="PDF"&&ocr){
+   Row{listOf("ara" to vm.t("عربي","Arabic"),"eng" to vm.t("إنجليزي","English")).forEach{(v,l)->FilterChip(lang==v,{lang=v},{Text(l)},enabled=!loading)}}
+   val ready=remember(lang,modelVersion){LocalDocuments.modelReady(ctx,lang)}
+   Text(if(ready)vm.t("نموذج اللغة مثبت محليًا","Language model installed")else vm.t("ثبّت ملف traineddata الرسمي أولًا","Install the official traineddata first"))
+   OutlinedButton(onClick={documentActive(true);modelPicker.launch(arrayOf("application/octet-stream","*/*"))},enabled=!loading){Text(vm.t("تثبيت نموذج اللغة من ملف","Install language model from file"))}
+   Text("github.com/tesseract-ocr/tessdata_fast/tree/4.1.0",style=MaterialTheme.typography.bodySmall)
+  }
+  if(mode!="TEXT")OutlinedButton(onClick={documentActive(true);picker.launch(when(mode){"PDF"->arrayOf("application/pdf");"IMAGE"->arrayOf("image/*");"XLSX"->arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","application/octet-stream");else->arrayOf("text/*","application/csv","application/vnd.ms-excel","application/octet-stream")})},enabled=!loading){Text(vm.t("اختر الملف","Choose file"))}
+  if(needsDraft){
+   Text(vm.t("صحّح النص وحوّله إلى صفوف CSV أو TSV مع عناوين. لا تُسجل نتائج OCR مباشرة.","Correct the text into CSV/TSV rows with headers. OCR results never post directly."))
+   OutlinedTextField(draft,{draft=it.take(180000);table=emptyList();preview=null},label={Text(vm.t("نص الكشف القابل للتصحيح","Editable statement text"))},modifier=Modifier.fillMaxWidth().heightIn(min=100.dp,max=230.dp),enabled=!loading)
+   OutlinedButton(enabled=draft.isNotBlank()&&!loading,onClick={
+    loading=true;error=false;preview=null;val text=draft;val separator=delimiter.single()
+    scope.launch{try{table=withContext(Dispatchers.Default){StatementCsv.table(text.reader(),separator).also{require(it.size>=2)}};mapping=emptyMap()}catch(e:CancellationException){throw e}catch(_:Exception){error=true}finally{loading=false}}
+   }){Text(vm.t("تحويل إلى جدول","Convert to table"))}
+  }
   if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
   if(error)Text(vm.t("تعذر قراءة الكشف أو تعيين أعمدته. تحقق من الصيغة والتواريخ والمبالغ.","Could not read or map statement; check format, dates and amounts."),color=MaterialTheme.colorScheme.error)
   if(table.isNotEmpty()){
