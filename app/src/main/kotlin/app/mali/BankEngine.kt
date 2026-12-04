@@ -198,7 +198,8 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   val parsedFee=p?.fee
   require(parsedFee==null||matches&&feeMode!=null){"Fee semantics require explicit confirmation"}
   val principal=if(parsedFee!=null)FeeSemantics.principal(amount.minor,parsedFee.minor,income,checkNotNull(feeMode)) else amount.minor
-  val entry=Entry(UUID.randomUUID().toString(),a.id,null,if(externalTransfer){if(income)Kind.UNCLASSIFIED_IN.name else Kind.UNCLASSIFIED_OUT.name}else if(income)Kind.INCOME.name else Kind.EXPENSE.name,a.currency,principal,title.take(150),category.take(100),e.received,e.id)
+  val person=if(externalTransfer&&p?.merchant?.isNotBlank()==true)PersonIdentity.display(p.merchant)else ""
+  val entry=Entry(UUID.randomUUID().toString(),a.id,null,if(externalTransfer){if(income)Kind.UNCLASSIFIED_IN.name else Kind.UNCLASSIFIED_OUT.name}else if(income)Kind.INCOME.name else Kind.EXPENSE.name,a.currency,principal,title.take(150),category.take(100),e.received,e.id,personKey=if(person.isBlank())""else PersonIdentity.key(person),personName=person)
   val fee=p?.fee?.takeIf{matches&&it.minor>0}?.let{Entry(UUID.randomUUID().toString(),a.id,null,Kind.EXPENSE.name,a.currency,it.minor,"Bank fee","Bank fees",e.received,e.id+":fee")}
   val templates=if(learn&&!externalTransfer&&matches&&e.body!=null){
    val body=checkNotNull(e.body);val first=BankTemplate(BankParser.template(e.sender,body),e.sender,category,false)

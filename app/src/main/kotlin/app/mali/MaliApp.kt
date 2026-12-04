@@ -32,7 +32,7 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY,PLANNING,REPORTS,RECEIPTS,UPDATES}
+private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY,PLANNING,REPORTS,RECEIPTS,UPDATES,PEOPLE}
 @Composable fun MaliApp(vm:MaliViewModel,documentActive:(Boolean)->Unit){
  MaliTheme(vm.theme,vm.palette,vm.fontStyle){
   CompositionLocalProvider(LocalLayoutDirection provides if(vm.arabic)LayoutDirection.Rtl else LayoutDirection.Ltr){
@@ -86,7 +86,7 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
  }
  fun back(){page=if(page !in primary)origin else Page.HOME}
  LaunchedEffect(vm.shortcut){when(vm.shortcut){"REVIEW"->{vm.openBankReviews();navigate(Page.BANK)};"BUDGET"->navigate(Page.BUDGET);"EXPENSE","INCOME","TRANSFER"->{navigate(Page.MOVES);entryKind=vm.shortcut;dialog=if(vm.snapshot.accounts.isEmpty())"account" else "entry"}};if(vm.shortcut.isNotBlank())vm.consumeShortcut()}
- fun label(p:Page)=when(p){Page.HOME->vm.t("الرئيسية","Home");Page.ACCOUNTS->vm.t("الحسابات","Accounts");Page.MOVES->vm.t("الحركات","Activity");Page.BUDGET->vm.t("الميزانية","Budget");Page.MORE->vm.t("المزيد","More");Page.LAB->vm.t("مختبر الرسائل","SMS lab");Page.BANK->vm.t("الرسائل","SMS");Page.LEDGER->vm.t("المحاسبة","Ledger");Page.SECURITY->vm.t("الأمان","Security");Page.PLANNING->vm.t("التخطيط","Planning");Page.REPORTS->vm.t("التقارير","Reports");Page.RECEIPTS->vm.t("الفواتير","Receipts");Page.UPDATES->vm.t("التحديثات","Updates")}
+ fun label(p:Page)=when(p){Page.HOME->vm.t("الرئيسية","Home");Page.ACCOUNTS->vm.t("الحسابات","Accounts");Page.MOVES->vm.t("الحركات","Activity");Page.BUDGET->vm.t("الميزانية","Budget");Page.MORE->vm.t("المزيد","More");Page.LAB->vm.t("مختبر الرسائل","SMS lab");Page.BANK->vm.t("الرسائل","SMS");Page.LEDGER->vm.t("المحاسبة","Ledger");Page.SECURITY->vm.t("الأمان","Security");Page.PLANNING->vm.t("التخطيط","Planning");Page.REPORTS->vm.t("التقارير","Reports");Page.RECEIPTS->vm.t("الفواتير","Receipts");Page.UPDATES->vm.t("التحديثات","Updates");Page.PEOPLE->vm.t("الأشخاص","People")}
  val reviewCount=remember(vm.snapshot.sms){vm.snapshot.sms.count{it.status=="REVIEW"}}
  androidx.activity.compose.BackHandler(enabled=page!=Page.HOME&&dialog.isEmpty()){back()}
  val snack=remember{SnackbarHostState()}
@@ -117,7 +117,7 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
         Page.ACCOUNTS->AccountList(vm)
         Page.MOVES->ActivityList(vm)
         Page.BUDGET->BudgetList(vm)
-        Page.MORE->Settings(vm,{navigate(Page.LAB)},{navigate(Page.BANK)},{navigate(Page.LEDGER)},{navigate(Page.SECURITY)},{navigate(Page.PLANNING)},{navigate(Page.REPORTS)},{navigate(Page.RECEIPTS)},{navigate(Page.BUDGET)},{navigate(Page.UPDATES)},documentActive)
+        Page.MORE->Settings(vm,{navigate(Page.LAB)},{navigate(Page.BANK)},{navigate(Page.LEDGER)},{navigate(Page.SECURITY)},{navigate(Page.PLANNING)},{navigate(Page.REPORTS)},{navigate(Page.RECEIPTS)},{navigate(Page.BUDGET)},{navigate(Page.UPDATES)},documentActive,{navigate(Page.PEOPLE)})
         Page.BANK->BankScreen(vm)
         Page.LEDGER->LedgerScreen(vm,documentActive)
         Page.SECURITY->SecurityScreen(vm)
@@ -126,6 +126,7 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
         Page.RECEIPTS->ReceiptScreen(vm,documentActive)
         Page.LAB->SmsLab(vm)
         Page.UPDATES->UpdateScreen(vm,documentActive)
+        Page.PEOPLE->PeopleScreen(vm)
        }
       }
      }
@@ -347,7 +348,7 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
   }
  }
 }
-@Composable private fun Settings(vm:MaliViewModel,lab:()->Unit,bank:()->Unit,ledger:()->Unit,security:()->Unit,planning:()->Unit,reports:()->Unit,receipts:()->Unit,budget:()->Unit,updates:()->Unit,documentActive:(Boolean)->Unit){
+@Composable private fun Settings(vm:MaliViewModel,lab:()->Unit,bank:()->Unit,ledger:()->Unit,security:()->Unit,planning:()->Unit,reports:()->Unit,receipts:()->Unit,budget:()->Unit,updates:()->Unit,documentActive:(Boolean)->Unit,people:()->Unit){
  var pass by remember{mutableStateOf("")};var action by remember{mutableStateOf("")}
  var reminderPending by remember{mutableIntStateOf(0)}
  val reminderPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)vm.updateBackupReminder(reminderPending)}
@@ -370,6 +371,7 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
    SectionTitle(vm.t("الرسائل والحماية","Messages & protection"))
    SettingsLink(Icons.Default.Message,vm.t("إدارة الرسائل والمراجعات","Bank messages and review"),vm.t("استيراد وربط المرسلين","Import & link senders"),bank,"bankSms")
    SettingsLink(Icons.Default.Calculate,vm.t("المحاسبة المتقدمة","Advanced ledger"),vm.t("تحويلات وقيود","Transfers & entries"),ledger)
+  SettingsLink(Icons.Default.Person,vm.t("الأشخاص والديون","People & debts"),vm.t("التحويلات • ليّ وعليّ","Transfers • receivables & payables"),people)
    SettingsLink(Icons.Default.Shield,vm.t("الأمان والخصوصية","Security & privacy"),vm.t("القفل والتشفير","Lock & encryption"),security)
    SettingsLink(Icons.Default.Science,vm.t("مختبر الرسائل التجريبية","Synthetic SMS lab"),vm.t("بيانات تجريبية فقط","Synthetic data only"),lab)
   }

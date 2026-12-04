@@ -9,7 +9,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 @Entity(tableName="accounts")
 data class Account(@PrimaryKey val id:String,val name:String,val currency:String,val type:String,@ColumnInfo(defaultValue="0") val startAt:Long=0)
 @Entity(tableName="entries",indices=[Index(value=["source"],unique=true),Index("accountId"),Index("date")])
-data class Entry(@PrimaryKey val id:String,val accountId:String,val otherId:String?,val kind:String,val currency:String,val minor:Long,val title:String,val category:String,val date:Long,val source:String?=null,val groupId:String?=null,val relatedId:String?=null,val deletedAt:Long?=null,@ColumnInfo(defaultValue="\'\'") val notes:String=""){
+data class Entry(@PrimaryKey val id:String,val accountId:String,val otherId:String?,val kind:String,val currency:String,val minor:Long,val title:String,val category:String,val date:Long,val source:String?=null,val groupId:String?=null,val relatedId:String?=null,val deletedAt:Long?=null,@ColumnInfo(defaultValue="\'\'") val notes:String="",@ColumnInfo(defaultValue="''") val personKey:String="",@ColumnInfo(defaultValue="''") val personName:String=""){
  fun journal()=Journal.create(id,accountId,otherId,Kind.valueOf(kind),Money(Currency.valueOf(currency),minor))
 }
 @Entity(tableName="budgets")
@@ -92,7 +92,7 @@ interface MaliDao{
  @Query("DELETE FROM budgets") suspend fun clearBudgets()
  @Query("DELETE FROM rules") suspend fun clearRules()
 }
-@Database(entities=[Account::class,Entry::class,Budget::class,IgnoreRule::class,BankSender::class,BankEvent::class,BankTemplate::class,FinanceCategory::class,FxQuote::class,QuickEntry::class,ExpenseSplit::class,EntryRevision::class,PlanItem::class,PlanPayment::class,BudgetPolicy::class,Receipt::class,DedupKey::class],version=5,exportSchema=true)
+@Database(entities=[Account::class,Entry::class,Budget::class,IgnoreRule::class,BankSender::class,BankEvent::class,BankTemplate::class,FinanceCategory::class,FxQuote::class,QuickEntry::class,ExpenseSplit::class,EntryRevision::class,PlanItem::class,PlanPayment::class,BudgetPolicy::class,Receipt::class,DedupKey::class],version=6,exportSchema=true)
 abstract class MaliDatabase:RoomDatabase(){
  abstract fun dao():MaliDao
  companion object{
@@ -151,9 +151,10 @@ abstract class MaliDatabase:RoomDatabase(){
   val MIGRATION_4_5=object:Migration(4,5){
    override fun migrate(db:SupportSQLiteDatabase){db.execSQL("ALTER TABLE accounts ADD COLUMN startAt INTEGER NOT NULL DEFAULT 0")}
   }
+  val MIGRATION_5_6=object:Migration(5,6){override fun migrate(db:SupportSQLiteDatabase){db.execSQL("ALTER TABLE entries ADD COLUMN personKey TEXT NOT NULL DEFAULT ''");db.execSQL("ALTER TABLE entries ADD COLUMN personName TEXT NOT NULL DEFAULT ''")}}
   fun open(context:Context,password:ByteArray,name:String="mali.db"):MaliDatabase{
    System.loadLibrary("sqlcipher")
-   return Room.databaseBuilder(context.applicationContext,MaliDatabase::class.java,name).openHelperFactory(SupportOpenHelperFactory(password.copyOf())).addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5).build()
+   return Room.databaseBuilder(context.applicationContext,MaliDatabase::class.java,name).openHelperFactory(SupportOpenHelperFactory(password.copyOf())).addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6).build()
   }
  }
 }
@@ -219,6 +220,7 @@ class JournalRepository(private val db:MaliDatabase){
  companion object{
   fun validateEntry(e:Entry,accounts:List<Account>){
    require(e.title.length in 1..150 && e.category.length<=100 && e.date>=0)
+   require((e.personKey.isEmpty()&&e.personName.isEmpty())||(e.personKey.matches(Regex("[a-f0-9]{64}"))&&e.personName.length in 1..100))
    val a=accounts.single{it.id==e.accountId};require(a.currency==e.currency&&e.date>=a.startAt)
    if(e.kind==Kind.TRANSFER.name){val b=accounts.single{it.id==e.otherId};require(b.currency==e.currency&&e.date>=b.startAt)}else require(e.otherId==null)
    e.journal()

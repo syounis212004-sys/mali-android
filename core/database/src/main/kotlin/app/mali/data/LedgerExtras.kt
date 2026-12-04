@@ -19,9 +19,9 @@ data class ExpenseSplit(@PrimaryKey val id:String,val entryId:String,val categor
 @Entity(tableName="entry_revisions",indices=[Index("entryId")])
 data class EntryRevision(@PrimaryKey val id:String,val entryId:String,val previous:String,val date:Long,val action:String)
 object EntryJson{
- fun encode(e:Entry)=JSONObject().put("id",e.id).put("account",e.accountId).put("other",e.otherId?:JSONObject.NULL).put("kind",e.kind).put("currency",e.currency).put("minor",e.minor.toString()).put("title",e.title).put("category",e.category).put("date",e.date.toString()).put("source",e.source?:JSONObject.NULL).put("group",e.groupId?:JSONObject.NULL).put("related",e.relatedId?:JSONObject.NULL).put("deleted",e.deletedAt?.toString()?:JSONObject.NULL).put("notes",e.notes)
+ fun encode(e:Entry)=JSONObject().put("id",e.id).put("account",e.accountId).put("other",e.otherId?:JSONObject.NULL).put("kind",e.kind).put("currency",e.currency).put("minor",e.minor.toString()).put("title",e.title).put("category",e.category).put("date",e.date.toString()).put("source",e.source?:JSONObject.NULL).put("group",e.groupId?:JSONObject.NULL).put("related",e.relatedId?:JSONObject.NULL).put("deleted",e.deletedAt?.toString()?:JSONObject.NULL).put("notes",e.notes).put("personKey",e.personKey).put("personName",e.personName)
  private fun opt(o:JSONObject,k:String)=if(o.isNull(k))null else o.getString(k)
- fun decode(o:JSONObject)=Entry(o.getString("id"),o.getString("account"),opt(o,"other"),o.getString("kind"),o.getString("currency"),o.getString("minor").toLong(),o.getString("title"),o.getString("category"),o.getString("date").toLong(),opt(o,"source"),opt(o,"group"),opt(o,"related"),opt(o,"deleted")?.toLong(),o.optString("notes",""))
+ fun decode(o:JSONObject)=Entry(o.getString("id"),o.getString("account"),opt(o,"other"),o.getString("kind"),o.getString("currency"),o.getString("minor").toLong(),o.getString("title"),o.getString("category"),o.getString("date").toLong(),opt(o,"source"),opt(o,"group"),opt(o,"related"),opt(o,"deleted")?.toLong(),o.optString("notes",""),o.optString("personKey",""),o.optString("personName",""))
 }
 class LedgerExtras(private val db:MaliDatabase){
  private val dao=db.dao()
@@ -77,6 +77,31 @@ class LedgerExtras(private val db:MaliDatabase){
   require(entries.size<=50000&&entries.all{it.kind in setOf("UNCLASSIFIED_IN","UNCLASSIFIED_OUT")&&it.source?.startsWith("statement:")==true})
   JournalRepository.validateSnapshot(current.copy(entries=current.entries+entries))
   entries.forEach{dao.insertEntry(it)}
+ }
+ /** Group by a verified or explicitly selected name; a split assigns a distinct durable identity. */
+ suspend fun assignPerson(entryId:String,name:String,separate:Boolean=false,existingKey:String?=null)=db.withTransaction{
+  val s=repo.snapshot();val e=s.activeEntries.single{it.id==entryId}
+  require(e.kind in setOf("UNCLASSIFIED_OUT","UNCLASSIFIED_IN"))
+  val display=PersonIdentity.display(name)
+  val key=if(display.isEmpty())"" else if(existingKey!=null){require(s.activeEntries.any{it.personKey==existingKey});existingKey}else if(separate)PersonIdentity.separate(display,id())else PersonIdentity.key(display)
+  revise(e,e.copy(personKey=key,personName=display),"PERSON_ASSIGNMENT",s)
+ }
+ /** Two debt accounts preserve gross receivables and payables independently. */
+ suspend fun personDebt(name:String,key:String,accountId:String,amount:Money,operation:String)=db.withTransaction{
+  val display=PersonIdentity.display(name);require(display.isNotEmpty()&&key.matches(Regex("[a-f0-9]{64}"))&&amount.minor>0)
+  val s=repo.snapshot();val a=s.accounts.single{it.id==accountId}
+  require(a.type!="DEBT"&&a.currency==amount.currency.name)
+  require(operation in setOf("LEND","BORROW","COLLECT","REPAY"))
+  val receivable=operation in setOf("LEND","COLLECT")
+  val debtId=PersonIdentity.debtAccount(key,a.currency,receivable)
+  val d=s.accounts.singleOrNull{it.id==debtId}?:Account(debtId,display,a.currency,"DEBT").also{require(operation in setOf("LEND","BORROW"));repo.addAccount(it,null)}
+  require(d.type=="DEBT"&&d.currency==a.currency)
+  val owed=s.balance(d).minor
+  if(operation=="COLLECT")require(owed>=amount.minor)
+  if(operation=="REPAY")require(owed<=-amount.minor)
+  val from=if(operation in setOf("LEND","REPAY"))a else d
+  val to=if(from==a)d else a
+  check(repo.post(Entry(id(),from.id,to.id,"TRANSFER",a.currency,amount.minor,display,"",System.currentTimeMillis(),personKey=key,personName=display)))
  }
  suspend fun refund(originalId:String,amount:Money,title:String)=db.withTransaction{
   val s=repo.snapshot();val original=s.activeEntries.single{it.id==originalId}
