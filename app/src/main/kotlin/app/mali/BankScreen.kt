@@ -172,7 +172,7 @@ import java.math.BigDecimal
   item{
    HorizontalDivider();Text(vm.t("حزم القوالب الموقعة","Signed template packs"),style=MaterialTheme.typography.titleMedium)
    Text(vm.t("نسخة الحزمة: ","Pack version: ")+vm.templatePackVersion)
-   OutlinedButton(onClick=vm::updateTemplatePack,enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text(vm.t("تحقق من حزمة جديدة","Check for new pack"))}
+   OutlinedButton(onClick={vm.updateTemplatePack(date,endDate)},enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text(vm.t("تحقق من حزمة جديدة","Check for new pack"))}
    TextButton(onClick=vm::disableTemplatePack,enabled=!vm.busy&&vm.templatePackVersion>0){Text(vm.t("استخدم القوالب المدمجة فقط","Use built-in templates only"))}
    Text(vm.t("إعادة التحليل للفترة المختارة في الاستيراد: ","Reprocess the selected import period: ")+date+" — "+endDate)
    OutlinedButton(onClick={vm.reprocessBank(date,endDate)},enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text(vm.t("أعد تحليل الاستثناءات الموثقة","Reprocess verified exceptions"))}

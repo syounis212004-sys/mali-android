@@ -20,6 +20,8 @@ object VoiceDraft{
   val matches=Regex("(?<![0-9])[0-9]+(?:\\.[0-9]+)?(?![0-9])").findAll(normalized).toList()
   if(matches.size!=1)return null
   val match=matches.single()
+  if(match.range.first>0&&normalized[match.range.first-1] in "-+−.,")return null
+  if(match.range.last+1<normalized.length&&normalized[match.range.last+1] in ",.")return null
   val money=runCatching{Money.parse(match.value,currency)}.getOrNull()?.takeIf{it.minor>0}?:return null
   val title=normalized.removeRange(match.range).trim().take(150)
   return java.math.BigDecimal.valueOf(money.minor,currency.scale).toPlainString() to title

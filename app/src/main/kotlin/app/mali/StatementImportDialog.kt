@@ -32,6 +32,8 @@ import java.util.Locale
  var error by remember{mutableStateOf(false)}
  var loading by remember{mutableStateOf(false)}
  var preview by remember{mutableStateOf<LocalStatementPlan?>(null)}
+ var official by remember{mutableStateOf(false)}
+ LaunchedEffect(preview){official=false}
  var mapping by remember{mutableStateOf<Map<String,String>>(emptyMap())}
  val a=vm.snapshot.accounts.firstOrNull{it.id==account}
  val modelPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
@@ -105,7 +107,12 @@ import java.util.Locale
   preview?.let{p->
    Text(vm.t("حركات جديدة: ","New: ")+p.entries.size+" • "+vm.t("مطابقة: ","Matched: ")+p.results.count{it.status==StatementMatchStatus.LINK}+" • "+vm.t("تحتاج تحققًا: ","Review: ")+p.results.count{it.status==StatementMatchStatus.REVIEW})
    p.results.take(20).forEach{r->Text(r.row.date.toString()+" • "+vm.amount(r.row.movement)+" • "+when(r.status){StatementMatchStatus.ADD->vm.t("جديدة","New");StatementMatchStatus.LINK->vm.t("مطابقة","Matched");StatementMatchStatus.REVIEW->vm.t("تحتاج تحققًا","Review")})}
-   Text(vm.t("تضاف الحركات الجديدة فقط. لا تُعدّل العمليات المتعارضة تلقائيًا.","Only new movements are added. Conflicting records are not silently changed."))
+   if(p.corrections.isNotEmpty()){
+    Text(vm.t("تصحيحات محتملة بمرجع مطابق: ","Possible exact-reference corrections: ")+p.corrections.size)
+    p.corrections.take(10).forEach{c->val e=p.expected.entries.single{it.id==c.entryId};val currency=Currency.valueOf(e.currency);Text(vm.amount(Money(currency,c.oldMinor))+" → "+vm.amount(Money(currency,c.newMinor)))}
+    Row{Checkbox(official,{official=it});Text(vm.t("أؤكد أن الكشف رسمي ونهائي وأن التصحيحات صحيحة. احتفظ بالأصل في سجل التعديل.","I confirm this is an official booked statement and the corrections are correct. Preserve originals in the audit history."))}
+   }
+   Text(vm.t("لا تُعدّل العمليات الملتبسة تلقائيًا، ولا تعالج التسويات السابقة دون مراجعة.","Ambiguous records and prior adjustments are not silently overwritten."))
   }
- }},confirmButton={TextButton(enabled=preview?.entries?.isNotEmpty()==true&&!loading&&!vm.busy&&!vm.hidden,onClick={val p=checkNotNull(preview);vm.advanced{it.applyStatement(p.expected,p.entries)};close()}){Text(vm.t("استيراد الجديدة","Import new"))}},dismissButton={TextButton(onClick=close,enabled=!loading){Text(vm.t("إغلاق","Close"))}})
+ }},confirmButton={TextButton(enabled=preview?.let{it.entries.isNotEmpty()||official&&it.corrections.isNotEmpty()}==true&&!loading&&!vm.busy&&!vm.hidden,onClick={val p=checkNotNull(preview);val corrections=if(official)p.corrections else emptyList();vm.advanced{it.applyStatement(p.expected,p.entries,corrections)};close()}){Text(vm.t("اعتماد الحركات المؤكدة","Apply confirmed movements"))}},dismissButton={TextButton(onClick=close,enabled=!loading){Text(vm.t("إغلاق","Close"))}})
 }

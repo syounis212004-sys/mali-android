@@ -76,7 +76,7 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
  var entryKind by remember{mutableStateOf("EXPENSE")}
  val feedback=androidx.compose.ui.platform.LocalHapticFeedback.current
  val holder=rememberSaveableStateHolder()
- val items=listOf(Page.HOME to Icons.Default.Home,Page.ACCOUNTS to Icons.Default.AccountBalanceWallet,Page.MOVES to Icons.Default.ReceiptLong,Page.BANK to Icons.Default.Message,Page.MORE to Icons.Default.MoreHoriz)
+ val items=listOf(Page.HOME to Icons.Default.Home,Page.MOVES to Icons.Default.ReceiptLong,Page.ACCOUNTS to Icons.Default.AccountBalanceWallet,Page.PEOPLE to Icons.Default.Person,Page.MORE to Icons.Default.MoreHoriz)
  val primary=items.map{it.first}
  fun navigate(target:Page){
   if(target==page)return
@@ -99,12 +99,12 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
    IconButton(onClick={vm.lock()}){Icon(Icons.Default.Lock,vm.t("قفل","Lock"))}
   })},
   bottomBar={if(!wide)NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=2.dp){items.forEach{(p,icon)->NavigationBarItem(selected=page==p||(page !in primary&&origin==p),onClick={navigate(p)},icon={
-   if(p==Page.BANK&&reviewCount>0)BadgedBox(badge={Badge{Text(if(reviewCount>99)"99+" else reviewCount.toString())}}){Icon(icon,null)} else Icon(icon,null)
+   if(p==Page.MORE&&reviewCount>0)BadgedBox(badge={Badge{Text(if(reviewCount>99)"99+" else reviewCount.toString())}}){Icon(icon,null)} else Icon(icon,null)
   },label={Text(label(p),maxLines=1)},modifier=Modifier.testTag("nav-"+p.name))}}},
   floatingActionButton={if(page in listOf(Page.MOVES,Page.ACCOUNTS,Page.BUDGET))ExtendedFloatingActionButton(onClick={dialog=when(page){Page.ACCOUNTS->"account";Page.BUDGET->"budget";else->if(vm.snapshot.accounts.isEmpty())"account" else "entry"}},icon={Icon(Icons.Default.Add,null)},text={Text(when(page){Page.ACCOUNTS->vm.t("حساب","Account");Page.BUDGET->vm.t("ميزانية","Budget");else->vm.t("إضافة","Add")})})}
  ){padding->
   Row(Modifier.fillMaxSize().padding(padding)){
-   if(wide)NavigationRail(containerColor=MaterialTheme.colorScheme.surface){items.forEach{(p,ic)->NavigationRailItem(selected=page==p||page !in primary&&origin==p,onClick={navigate(p)},icon={if(p==Page.BANK&&reviewCount>0)BadgedBox(badge={Badge{Text(if(reviewCount>99)"99+" else reviewCount.toString())}}){Icon(ic,null)}else Icon(ic,null)},label={Text(label(p))},modifier=Modifier.testTag("nav-"+p.name))}}
+   if(wide)NavigationRail(containerColor=MaterialTheme.colorScheme.surface){items.forEach{(p,ic)->NavigationRailItem(selected=page==p||page !in primary&&origin==p,onClick={navigate(p)},icon={if(p==Page.MORE&&reviewCount>0)BadgedBox(badge={Badge{Text(if(reviewCount>99)"99+" else reviewCount.toString())}}){Icon(ic,null)}else Icon(ic,null)},label={Text(label(p))},modifier=Modifier.testTag("nav-"+p.name))}}
    Box(Modifier.weight(1f).fillMaxHeight(),contentAlignment=Alignment.TopCenter){
     Box(Modifier.widthIn(max=900.dp).fillMaxSize()){
      AnimatedContent(targetState=page,transitionSpec={
@@ -228,7 +228,8 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
  var raw by remember(a.id){mutableStateOf("")}
  val actual=runCatching{Money.parse(raw,c)}.getOrNull()
  val delta=actual?.let{runCatching{Math.subtractExact(it.minor,expected.minor)}.getOrNull()}
- val diagnosis=remember(vm.snapshot,a.id,delta){BalanceDiagnosis.inspect(vm.snapshot,a,delta)}
+ var diagnosis by remember(a.id){mutableStateOf(BalanceDiagnosis(null,emptyList(),emptyList(),false))}
+ LaunchedEffect(vm.snapshot,a.id,delta){val snapshot=vm.snapshot;diagnosis=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){BalanceDiagnosis.inspect(snapshot,a,delta)}}
  val reviews=diagnosis.pending.size
  AlertDialog(onDismissRequest=close,title={Text(vm.t("حدّث رصيدي الآن","Update my balance"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text(a.name);Text(vm.t("الرصيد المسجل: ","Recorded balance: ")+vm.amount(expected))

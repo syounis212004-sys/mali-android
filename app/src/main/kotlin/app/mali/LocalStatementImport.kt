@@ -6,7 +6,7 @@ import app.mali.sms.BankParser
 import java.time.*
 import java.util.Locale
 import java.util.UUID
-data class LocalStatementPlan(val expected:Snapshot,val results:List<StatementMatchResult>,val entries:List<Entry>)
+data class LocalStatementPlan(val expected:Snapshot,val results:List<StatementMatchResult>,val entries:List<Entry>,val corrections:List<StatementCorrection> = emptyList())
 object LocalStatementImport{
  private fun rowDate(row:StatementRow)=row.date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
  fun plan(s:Snapshot,a:Account,rows:List<StatementRow>):LocalStatementPlan{
@@ -67,6 +67,17 @@ object LocalStatementImport{
    Entry(UUID.randomUUID().toString(),a.id,null,if(row.movement.minor>0)"UNCLASSIFIED_IN" else "UNCLASSIFIED_OUT",c.name,kotlin.math.abs(row.movement.minor),row.description.ifBlank{"Statement transaction"},"",rowDate(row),source(row))
   }
   require(entries.map{it.source}.distinct().size==entries.size)
-  return LocalStatementPlan(s,result,entries)
+  val byRef=existing.filter{it.reference!=null}.groupBy{it.reference}
+  val corrections=result.filter{it.status==StatementMatchStatus.REVIEW&&it.reason=="reference conflict"}.mapNotNull{p->
+   val row=p.row;val ref=sourceRef(row)?:return@mapNotNull null
+   if(sourceCounts[source(row)]!=1||rowDate(row)<a.startAt||row.date>LocalDate.now()||adjustments!=null&&rowDate(row)<=adjustments||row.date in pending)return@mapNotNull null
+   val matched=byRef[ref]?.singleOrNull()?:return@mapNotNull null
+   val e=active.singleOrNull{it.id==matched.id}?:return@mapNotNull null
+   val signed=row.movement.minor
+   if(matched.date!=row.date||e.accountId!=a.id||e.currency!=a.currency||e.kind!=(if(signed>0)"UNCLASSIFIED_IN"else"UNCLASSIFIED_OUT")||e.minor==kotlin.math.abs(signed)||e.groupId!=null||e.relatedId!=null||e.personKey.isNotBlank()||s.entries.any{it.relatedId==e.id||e.source!=null&&it.source==e.source+":fee"}||s.splits.any{it.entryId==e.id}||s.planPayments.any{it.entryId==e.id})return@mapNotNull null
+   if(e.source!="statement:"+ref&&events[e.id].orEmpty().none{it.referenceKey==ref})return@mapNotNull null
+   StatementCorrection(e.id,e.minor,kotlin.math.abs(signed),ref)
+  }.distinctBy{it.entryId}
+  return LocalStatementPlan(s,result,entries,corrections)
  }
 }

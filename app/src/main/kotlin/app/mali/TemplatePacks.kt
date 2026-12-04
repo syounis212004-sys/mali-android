@@ -77,7 +77,10 @@ object TemplatePacks{
  }
  @Synchronized fun install(ctx:Context,bytes:ByteArray):TemplatePack{
   val p=verify(bytes,publicKey(ctx));val state=prefs(ctx)
-  require(p.version>state.getLong("highest",0)){"Template version is not newer"}
+  val saved=file(ctx).takeIf{it.baseFile.isFile}?.let{runCatching{it.readFully()}.getOrNull()}
+  val savedVersion=saved?.let{runCatching{verify(it,publicKey(ctx)).version}.getOrDefault(0L)}?:0L
+  val floor=maxOf(state.getLong("highest",0),savedVersion)
+  require(p.version>floor||p.version==floor&&!state.getBoolean("enabled",true)&&saved!=null&&java.security.MessageDigest.isEqual(bytes,saved)){"Template version is not newer"}
   val target=file(ctx);val out=target.startWrite()
   try{out.write(bytes);target.finishWrite(out)}catch(e:Exception){target.failWrite(out);throw e}
   check(state.edit().putLong("highest",p.version).putBoolean("enabled",true).commit())

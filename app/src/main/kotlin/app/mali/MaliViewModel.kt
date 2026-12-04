@@ -408,10 +408,17 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   refresh()
  }}
  fun redactBank(e:BankEvent){if(!locked)perform{withContext(Dispatchers.IO){BankRepository(checkNotNull(db)).redact(e.id)};refresh()}}
- fun updateTemplatePack(){if(!locked)perform{
+ fun updateTemplatePack(from:String,to:String){if(!locked)perform{
+  val start=SmsImport.parseDate(from);val end=SmsImport.parseDate(to)
+  require(start<=end&&end<=LocalDate.now()&&start.plusYears(2)>=end)
   val p=withContext(Dispatchers.IO){TemplatePacks.install(getApplication(),OnlineUpdate.templatePack())}
-  BankParsing.activate(p);templatePackVersion=p.version;refresh()
-  message=t("تم التحقق من الحزمة وتثبيتها","Signed template pack installed")
+  BankParsing.activate(p);templatePackVersion=p.version
+  val zone=ZoneId.systemDefault()
+  val count=withContext(Dispatchers.IO){
+   val bank=BankRepository(checkNotNull(db));val engine=BankEngine(checkNotNull(repo),bank)
+   snapshot.sms.filter{it.status=="REVIEW"&&it.reason=="direction"&&Instant.ofEpochMilli(it.received).atZone(zone).toLocalDate() in start..end}.sortedBy{it.received}.count{engine.retryMapped(it,true)}
+  }
+  refresh();message=t("تم تثبيت الحزمة وتسجيل $count حركة موثقة","Signed pack installed; posted $count verified movements")
  }}
  fun disableTemplatePack(){if(!locked)perform{
   withContext(Dispatchers.IO){TemplatePacks.builtInsOnly(getApplication())}

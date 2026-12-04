@@ -23,6 +23,7 @@ object EntryJson{
  private fun opt(o:JSONObject,k:String)=if(o.isNull(k))null else o.getString(k)
  fun decode(o:JSONObject)=Entry(o.getString("id"),o.getString("account"),opt(o,"other"),o.getString("kind"),o.getString("currency"),o.getString("minor").toLong(),o.getString("title"),o.getString("category"),o.getString("date").toLong(),opt(o,"source"),opt(o,"group"),opt(o,"related"),opt(o,"deleted")?.toLong(),o.optString("notes",""),o.optString("personKey",""),o.optString("personName",""))
 }
+data class StatementCorrection(val entryId:String,val oldMinor:Long,val newMinor:Long,val referenceKey:String)
 class LedgerExtras(private val db:MaliDatabase){
  private val dao=db.dao()
  private val repo=JournalRepository(db)
@@ -71,12 +72,26 @@ class LedgerExtras(private val db:MaliDatabase){
   true
  }
  /** Apply an explicitly previewed import only against the unchanged encrypted ledger. */
- suspend fun applyStatement(expected:Snapshot,entries:List<Entry>)=db.withTransaction{
+ suspend fun applyStatement(expected:Snapshot,entries:List<Entry>,corrections:List<StatementCorrection> = emptyList())=db.withTransaction{
   val current=repo.snapshot()
   require(current==expected){"Ledger changed; reopen statement preview"}
-  require(entries.size<=50000&&entries.all{it.kind in setOf("UNCLASSIFIED_IN","UNCLASSIFIED_OUT")&&it.source?.startsWith("statement:")==true})
-  JournalRepository.validateSnapshot(current.copy(entries=current.entries+entries))
+  require(entries.size+corrections.size<=50000&&entries.all{it.kind in setOf("UNCLASSIFIED_IN","UNCLASSIFIED_OUT")&&it.source?.startsWith("statement:")==true})
+  require(corrections.map{it.entryId}.distinct().size==corrections.size)
+  val updated=corrections.associate{c->
+   require(c.referenceKey.matches(Regex("[a-f0-9]{64}"))&&c.newMinor>0L&&c.newMinor!=c.oldMinor)
+   val e=current.activeEntries.single{it.id==c.entryId}
+   require(e.minor==c.oldMinor&&e.kind in setOf("UNCLASSIFIED_IN","UNCLASSIFIED_OUT")&&e.groupId==null&&e.relatedId==null&&e.personKey.isBlank()&&current.entries.none{it.relatedId==e.id||e.source!=null&&it.source==e.source+":fee"}&&current.splits.none{it.entryId==e.id}&&current.planPayments.none{it.entryId==e.id})
+   require(current.activeEntries.none{it.accountId==e.accountId&&it.kind=="BALANCE_ADJUSTMENT"&&it.date>=e.date})
+   require(e.source=="statement:"+c.referenceKey||current.sms.any{it.entryId==e.id&&it.referenceKey==c.referenceKey&&it.status in setOf("POSTED","DUPLICATE")})
+   e.id to e.copy(minor=c.newMinor)
+  }
+  val now=System.currentTimeMillis()
+  val revisions=corrections.map{c->val e=current.activeEntries.single{it.id==c.entryId};EntryRevision(id(),e.id,EntryJson.encode(e).toString(),now,"STATEMENT_CORRECTION")}
+  JournalRepository.validateSnapshot(current.copy(entries=current.entries.map{updated[it.id]?:it}+entries,revisions=current.revisions+revisions))
   entries.forEach{dao.insertEntry(it)}
+  updated.values.forEach{dao.updateEntry(it)}
+  revisions.forEach{dao.insertRevision(it)}
+  current.sms.filter{it.entryId in updated.keys&&it.status=="POSTED"}.forEach{dao.updateSms(it.copy(reason="statement corrected"))}
  }
  /** Group by a verified or explicitly selected name; a split assigns a distinct durable identity. */
  suspend fun assignPerson(entryId:String,name:String,separate:Boolean=false,existingKey:String?=null)=db.withTransaction{

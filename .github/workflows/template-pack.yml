@@ -1,0 +1,101 @@
+name: Mali Signed Template Pack
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the reviewed pack independently of APK release
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: mali-template-publish
+  cancel-in-progress: false
+jobs:
+  signed-template:
+    name: mali-signed-template
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Validate reviewed literal data
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          p=pathlib.Path("templates/bank-pack.json")
+          assert p.stat().st_size<=160000
+          d=json.loads(p.read_text())
+          assert set(d)=={"schema","version","rules"} and d["schema"]==1
+          assert type(d["version"]) is int and 0<d["version"]<=2**63-1
+          assert isinstance(d["rules"],list) and len(d["rules"])<=1000
+          seen=set()
+          for r in d["rules"]:
+              assert set(r)=={"sender","prefix","kind"}
+              assert 1<=len(r["sender"])<=100 and r["sender"]==r["sender"].strip().upper()
+              p=r["prefix"]
+              assert 4<=len(p)<=100 and p==p.strip() and not any(c.isdigit() or ord(c)<32 for c in p)
+              assert r["kind"] in {"DEBIT","CREDIT","TRANSFER_IN","TRANSFER_OUT"}
+              k=(r["sender"],p.casefold())
+              assert k not in seen
+              seen.add(k)
+          PY
+      - name: Sign data with release-authorized key
+        env:
+          KEYSTORE_B64: ${{ secrets.MALI_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.MALI_KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.MALI_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MALI_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ks="$(mktemp)"
+          trap 'rm -f "$ks"' EXIT
+          test -n "$KEYSTORE_B64" && test -n "$KS_PASS" && test -n "$KEY_PASS" && test -n "$KEY_ALIAS"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$ks"
+          mkdir -p dist
+          java tools/ci/SignTemplatePack.java "$ks" templates/bank-pack.json dist/Mali-templates.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Mali-signed-template
+          path: dist/Mali-templates.json
+          if-no-files-found: error
+  publish:
+    name: mali-publish-template
+    needs: [signed-template]
+    if: github.ref == 'refs/heads/main' && inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dfdf5c8093
+        with:
+          name: Mali-signed-template
+          path: dist
+      - name: Publish independent pack, never mark as latest APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view mali-templates >/dev/null 2>&1; then
+            mkdir -p old
+            gh release download mali-templates --pattern Mali-templates.json --dir old
+            python3 - <<'PY'
+          import base64,json
+          def version(p):
+              return json.loads(base64.b64decode(json.load(open(p))["payload"]))["version"]
+          assert version("dist/Mali-templates.json")>version("old/Mali-templates.json"),"Pack version must increase"
+          PY
+            gh release upload mali-templates dist/Mali-templates.json --clobber
+          else
+            gh release create mali-templates dist/Mali-templates.json --target "$GITHUB_SHA" --prerelease --latest=false --title "Mali bank template packs" --notes "Independent signed literal data, not an APK."
+          fi
