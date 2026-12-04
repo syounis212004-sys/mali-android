@@ -1,7 +1,7 @@
 package app.mali.ledger
 import app.mali.money.*
 import java.math.BigInteger
-enum class Kind{OPENING,INCOME,EXPENSE,TRANSFER,REFUND,FX_OUT,FX_IN,UNCLASSIFIED_OUT,UNCLASSIFIED_IN,BALANCE_ADJUSTMENT}
+enum class Kind{OPENING,INCOME,EXPENSE,TRANSFER,REFUND,FX_OUT,FX_IN,UNCLASSIFIED_OUT,UNCLASSIFIED_IN,BALANCE_ADJUSTMENT,INTERNAL_TRANSFER_OUT,INTERNAL_TRANSFER_IN}
 data class Posting(val accountId:String,val money:Money)
 data class Journal(val id:String,val kind:Kind,val amount:Money,val postings:List<Posting>){
  init { require(id.isNotBlank() && postings.size>=2 && postings.all{it.accountId.isNotBlank() && it.money.currency==amount.currency}); require(postings.fold(BigInteger.ZERO){a,p->a+BigInteger.valueOf(p.money.minor)}==BigInteger.ZERO) }
@@ -10,8 +10,8 @@ data class Journal(val id:String,val kind:Kind,val amount:Money,val postings:Lis
    require(account.isNotBlank() && !account.startsWith("@"))
    require(kind==Kind.OPENING || (kind==Kind.BALANCE_ADJUSTMENT && amount.minor!=0L) || amount.minor>0)
    require(amount.minor!=Long.MIN_VALUE)
-   val first=if(kind==Kind.EXPENSE||kind==Kind.TRANSFER||kind==Kind.FX_OUT||kind==Kind.UNCLASSIFIED_OUT) -amount else amount
-   val counter=when(kind){Kind.OPENING->"@opening";Kind.INCOME->"@income";Kind.EXPENSE->"@expense";Kind.REFUND->"@expense";Kind.UNCLASSIFIED_OUT,Kind.UNCLASSIFIED_IN->"@unclassified";Kind.BALANCE_ADJUSTMENT->"@adjustment";Kind.FX_OUT,Kind.FX_IN->"@fx";Kind.TRANSFER->{require(other!=null && other!=account && !other.startsWith("@") && other.isNotBlank());other}}
+   val first=if(kind==Kind.EXPENSE||kind==Kind.TRANSFER||kind==Kind.FX_OUT||kind==Kind.UNCLASSIFIED_OUT||kind==Kind.INTERNAL_TRANSFER_OUT) -amount else amount
+   val counter=when(kind){Kind.OPENING->"@opening";Kind.INCOME->"@income";Kind.EXPENSE->"@expense";Kind.REFUND->"@expense";Kind.UNCLASSIFIED_OUT,Kind.UNCLASSIFIED_IN->"@unclassified";Kind.BALANCE_ADJUSTMENT->"@adjustment";Kind.INTERNAL_TRANSFER_OUT,Kind.INTERNAL_TRANSFER_IN->"@transfer";Kind.FX_OUT,Kind.FX_IN->"@fx";Kind.TRANSFER->{require(other!=null && other!=account && !other.startsWith("@") && other.isNotBlank());other}}
    return Journal(id,kind,amount,listOf(Posting(account,first),Posting(counter,-first)))
   }
  }

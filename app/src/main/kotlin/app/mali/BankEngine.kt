@@ -30,6 +30,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
    val pair=if(a.parsed.income)BankPair(match,a)else BankPair(a,match)
    return pair
   }
+  private fun matchingKinds(incoming:Boolean)=if(incoming)setOf("INCOME","UNCLASSIFIED_IN","INTERNAL_TRANSFER_IN","FX_IN","REFUND") else setOf("EXPENSE","UNCLASSIFIED_OUT","INTERNAL_TRANSFER_OUT","FX_OUT","TRANSFER")
   fun suggestedCategory(s:Snapshot,e:BankEvent,p:BankResult.Candidate?):String{
    val body=e.body?:return ""
    return s.templates.firstOrNull{it.id==BankParser.template(e.sender,body)}?.category
@@ -68,7 +69,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   val refKeys=if(a!=null&&candidate?.reference!=null){val r=checkNotNull(candidate.reference);(snap.senders.filter{it.accountId==a.id}.map{BankParser.referenceId(it.address,a.id,r)}+BankParser.referenceId("ACCOUNT",a.id,r)+BankParser.referenceId(sender,a.id,r)).toSet()}else emptySet()
   // A known matching reference is resolved atomically by the repository. Similarity alone never merges records.
   val similarLedger=a!=null&&candidate!=null&&snap.entries.any{entry->
-   if(entry.accountId!=a.id||entry.currency!=candidate.amount.currency.name||entry.minor!=candidate.amount.minor||entry.kind!=(if(candidate.income)"INCOME" else "EXPENSE")||kotlin.math.abs(entry.date-s.date)>600000L)return@any false
+   if(entry.accountId!=a.id||entry.currency!=candidate.amount.currency.name||entry.minor!=candidate.amount.minor||entry.kind !in matchingKinds(candidate.income)||kotlin.math.abs(entry.date-s.date)>600000L)return@any false
    val prior=snap.sms.firstOrNull{it.entryId==entry.id&&it.status=="POSTED"}
    prior?.referenceKey==null||refKeys.isEmpty()
   }
@@ -113,6 +114,8 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
    val pair=pair(updated,event)
    if(pair!=null&&listOf(pair.debit,pair.credit).all{m->m.sender.auto&&m.event.reason !in setOf("possible duplicate","pattern paused")&&m.parsed.fee==null}){
     confirmPair(pair,false)
+   }else if(pair==null&&a!=null&&AutoDecisionPolicy.canPostUnclassifiedTransfer(parsed,link?.auto==true,possibleDuplicate,s.channel=="SMS"||s.channel=="NOTIFICATION"&&!s.deliveryKey.isNullOrBlank())){
+    if(confirm(event,a,parsed.amount,parsed.income,parsed.merchant.ifBlank{"Bank transfer"},"",false,externalTransfer=true))linkPostedSameCurrency(event.id)
    }
   }else if(allowAuto&&!blocked&&parsed is BankResult.Candidate&&a!=null&&link?.auto==true&&!possibleDuplicate&&parsed.refund&&parsed.fee==null&&parsed.originalReference!=null&&parsed.reference!=null){
    val originalRef=checkNotNull(parsed.originalReference)
@@ -127,6 +130,22 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
    confirm(event,a,parsed.amount,parsed.income,parsed.merchant.ifBlank{"Bank transaction"},suggestedCategory(snap,event,parsed),false,feeMode=feeMode)
   }
   return AcceptOutcome.CAPTURED
+ }
+ /** Reclassify two already-posted same-currency legs without moving money again. */
+ private suspend fun linkPostedSameCurrency(eventId:String){
+  val snap=repo.bankSnapshot()
+  val eligible=snap.sms.filter{it.status=="POSTED"&&it.reason in setOf("","balance mismatch")}.mapNotNull{e->
+   val m=mapped(snap,e)?:return@mapNotNull null
+   val entry=snap.activeEntries.singleOrNull{it.id==e.entryId}?:return@mapNotNull null
+   m.takeIf{m.parsed.transfer&&m.parsed.fee==null&&entry.kind==(if(m.parsed.income)"UNCLASSIFIED_IN" else "UNCLASSIFIED_OUT")&&entry.category.isBlank()&&entry.minor==m.parsed.amount.minor}
+  }
+  val a=eligible.singleOrNull{it.event.id==eventId}?:return
+  val same=eligible.filter{it.parsed.amount.currency==a.parsed.amount.currency}
+  val b=TransferMatch.unique(a.transferCandidate(),same.map{it.transferCandidate()})?:return
+  val other=same.single{it.event.id==b.id}
+  val debit=if(a.parsed.income)other else a
+  val credit=if(a.parsed.income)a else other
+  bank.linkPostedTransfer(debit.event.id,credit.event.id)
  }
  private fun feeKey(sender:String,accountId:String,p:BankResult.Candidate)=BankParser.eventId(sender,0,"fee:"+accountId+":"+p.amount.currency.name+":"+p.income+":"+p.transfer+":"+p.refund)
  private fun feeFromBalance(s:Snapshot,a:Account,p:BankResult.Candidate,at:Long):FeeMode?{
@@ -147,7 +166,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   val m=mapped(snap,event)?:return false
   val p=m.parsed
   if(!m.sender.auto||p.transfer||p.refund||p.fee!=null||snap.templates.any{it.id==event.patternKey&&it.blocked})return false
-  val ambiguous=snap.entries.any{it.accountId==m.account.id&&it.currency==p.amount.currency.name&&it.minor==p.amount.minor&&it.kind==(if(p.income)"INCOME" else "EXPENSE")&&kotlin.math.abs(it.date-event.received)<=600000L&&p.reference==null}||
+  val ambiguous=snap.entries.any{it.accountId==m.account.id&&it.currency==p.amount.currency.name&&it.minor==p.amount.minor&&it.kind in matchingKinds(p.income)&&kotlin.math.abs(it.date-event.received)<=600000L&&p.reference==null}||
    snap.sms.any{other->other.id!=event.id&&other.status=="REVIEW"&&kotlin.math.abs(other.received-event.received)<=600000L&&mapped(snap,other)?.let{it.account.id==m.account.id&&it.parsed.amount==p.amount&&it.parsed.income==p.income&&(p.reference==null||it.parsed.reference==null)}==true}
   if(ambiguous)return false
   return confirm(event,m.account,p.amount,p.income,p.merchant.ifBlank{"Bank transaction"},suggestedCategory(snap,event,p),false)
@@ -164,7 +183,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   val parsedFee=p?.fee
   require(parsedFee==null||matches&&feeMode!=null){"Fee semantics require explicit confirmation"}
   val principal=if(parsedFee!=null)FeeSemantics.principal(amount.minor,parsedFee.minor,income,checkNotNull(feeMode)) else amount.minor
-  val entry=Entry(UUID.randomUUID().toString(),a.id,null,if(income)Kind.INCOME.name else Kind.EXPENSE.name,a.currency,principal,title.take(150),category.take(100),e.received,e.id)
+  val entry=Entry(UUID.randomUUID().toString(),a.id,null,if(externalTransfer){if(income)Kind.UNCLASSIFIED_IN.name else Kind.UNCLASSIFIED_OUT.name}else if(income)Kind.INCOME.name else Kind.EXPENSE.name,a.currency,principal,title.take(150),category.take(100),e.received,e.id)
   val fee=p?.fee?.takeIf{matches&&it.minor>0}?.let{Entry(UUID.randomUUID().toString(),a.id,null,Kind.EXPENSE.name,a.currency,it.minor,"Bank fee","Bank fees",e.received,e.id+":fee")}
   val templates=if(learn&&!externalTransfer&&matches&&e.body!=null){
    val body=checkNotNull(e.body);val first=BankTemplate(BankParser.template(e.sender,body),e.sender,category,false)

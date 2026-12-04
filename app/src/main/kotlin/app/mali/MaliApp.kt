@@ -226,9 +226,9 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
 }
 @Composable private fun EntryRow(vm:MaliViewModel,e:Entry,preview:Snapshot?=null){
  val data=preview?:vm.snapshot
- val income=e.kind in listOf(Kind.INCOME.name,Kind.REFUND.name,Kind.FX_IN.name,Kind.UNCLASSIFIED_IN.name)
- val out=e.kind in listOf(Kind.EXPENSE.name,Kind.FX_OUT.name,Kind.UNCLASSIFIED_OUT.name)
- val kind=when(e.kind){"INCOME"->vm.t("دخل","Income");"EXPENSE"->vm.t("مصروف","Expense");"TRANSFER","FX_OUT","FX_IN"->vm.t("تحويل","Transfer");"REFUND"->vm.t("استرداد","Refund");"UNCLASSIFIED_IN"->vm.t("وارد غير مصنف","Unclassified inflow");"UNCLASSIFIED_OUT"->vm.t("صادر غير مصنف","Unclassified outflow");"BALANCE_ADJUSTMENT"->vm.t("تسوية رصيد","Balance adjustment");else->vm.t("افتتاحي","Opening")}
+ val income=e.kind in listOf(Kind.INCOME.name,Kind.REFUND.name,Kind.FX_IN.name,Kind.UNCLASSIFIED_IN.name,Kind.INTERNAL_TRANSFER_IN.name)
+ val out=e.kind in listOf(Kind.EXPENSE.name,Kind.FX_OUT.name,Kind.UNCLASSIFIED_OUT.name,Kind.INTERNAL_TRANSFER_OUT.name)
+ val kind=when(e.kind){"INCOME"->vm.t("دخل","Income");"EXPENSE"->vm.t("مصروف","Expense");"TRANSFER","FX_OUT","FX_IN","INTERNAL_TRANSFER_OUT","INTERNAL_TRANSFER_IN"->vm.t("تحويل","Transfer");"REFUND"->vm.t("استرداد","Refund");"UNCLASSIFIED_IN"->vm.t("وارد غير مصنف","Unclassified inflow");"UNCLASSIFIED_OUT"->vm.t("صادر غير مصنف","Unclassified outflow");"BALANCE_ADJUSTMENT"->vm.t("تسوية رصيد","Balance adjustment");else->vm.t("افتتاحي","Opening")}
  val d=Instant.ofEpochMilli(e.date).atZone(ZoneId.systemDefault()).toLocalDate().toString()
  Row(Modifier.fillMaxWidth().padding(vertical=if(vm.compact)4.dp else 8.dp),verticalAlignment=Alignment.CenterVertically){
   Surface(shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surfaceVariant){Icon(if(income)Icons.Default.SouthWest else if(out)Icons.Default.NorthEast else Icons.Default.SwapHoriz,null,Modifier.padding(12.dp).size(22.dp))}
@@ -242,7 +242,7 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
  var search by rememberSaveable{mutableStateOf("")}
  var filter by rememberSaveable{mutableStateOf("ALL")}
  var grouping by rememberSaveable{mutableStateOf("DAY")}
- val entries=data.activeEntries.filter{(filter=="ALL"||it.kind==filter)&&(search.isBlank()||it.title.contains(search,true)||it.category.contains(search,true))}
+ val entries=data.activeEntries.filter{(filter=="ALL"||it.kind==filter||filter=="TRANSFER"&&it.kind in setOf("FX_OUT","FX_IN","INTERNAL_TRANSFER_OUT","INTERNAL_TRANSFER_IN"))&&(search.isBlank()||it.title.contains(search,true)||it.category.contains(search,true))}
  LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp,12.dp,18.dp,96.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
   item{OutlinedTextField(search,{search=it},modifier=Modifier.fillMaxWidth(),label={Text(vm.t("بحث","Search"))},singleLine=true,leadingIcon={Icon(Icons.Default.Search,null)})}
   item{Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("ALL" to vm.t("الكل","All"),"INCOME" to vm.t("دخل","Income"),"EXPENSE" to vm.t("مصروف","Expense"),"TRANSFER" to vm.t("تحويل","Transfer"),"UNCLASSIFIED_IN" to vm.t("وارد غير مصنف","Unclassified in"),"UNCLASSIFIED_OUT" to vm.t("صادر غير مصنف","Unclassified out"),"BALANCE_ADJUSTMENT" to vm.t("تسوية رصيد","Adjustment")).forEach{(v,l)->FilterChip(selected=filter==v,onClick={filter=v},label={Text(l)})}}}

@@ -130,6 +130,10 @@ class LedgerExtras(private val db:MaliDatabase){
    s.splits.groupBy{it.entryId}.forEach{(id,parts)->val e=s.entries.single{it.id==id};require(e.kind=="EXPENSE"&&parts.size in 2..20&&parts.all{it.minor>0&&it.category.length in 1..100}&&parts.fold(BigInteger.ZERO){a,p->a+BigInteger.valueOf(p.minor)}==BigInteger.valueOf(e.minor))}
    s.revisions.forEach{r->require(s.entries.any{it.id==r.entryId}&&r.previous.length<=8000&&EntryJson.decode(JSONObject(r.previous)).id==r.entryId)}
    s.entries.filter{it.kind=="REFUND"&&it.deletedAt==null}.groupBy{it.relatedId}.forEach{(id,refunds)->val e=s.activeEntries.single{it.id==id};require(e.kind=="EXPENSE"&&refunds.all{it.accountId==e.accountId&&it.currency==e.currency}&&refunds.fold(BigInteger.ZERO){a,p->a+BigInteger.valueOf(p.minor)}<=BigInteger.valueOf(e.minor))}
+   s.entries.filter{it.kind in listOf("INTERNAL_TRANSFER_OUT","INTERNAL_TRANSFER_IN")}.forEach{e->
+    val other=s.entries.single{it.id==e.relatedId}
+    require(e.deletedAt==null&&other.deletedAt==null&&e.groupId==null&&other.groupId==null&&other.relatedId==e.id&&e.accountId!=other.accountId&&e.currency==other.currency&&e.minor==other.minor&&e.minor>0&&other.kind==(if(e.kind=="INTERNAL_TRANSFER_OUT")"INTERNAL_TRANSFER_IN" else "INTERNAL_TRANSFER_OUT"))
+   }
    s.entries.filter{it.kind in listOf("FX_OUT","FX_IN")}.forEach{require(it.groupId!=null)}
    s.entries.filter{it.groupId!=null}.groupBy{it.groupId}.forEach{(_,g)->val a=g.single{it.kind=="FX_OUT"};val b=g.single{it.kind=="FX_IN"};val fees=g.filter{it.kind=="EXPENSE"};require(a.currency!=b.currency&&a.accountId!=b.accountId&&g.size in 2..4&&g.size==2+fees.size&&g.all{it.deletedAt==null}&&fees.map{it.accountId}.distinct().size==fees.size&&fees.all{it.minor>0&&((it.accountId==a.accountId&&it.currency==a.currency)||(it.accountId==b.accountId&&it.currency==b.currency))})}
   }
