@@ -19,6 +19,8 @@ import java.math.BigInteger
  Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){options.forEach{(v,l)->FilterChip(selected==v,{choose(v)},{Text(l)})}}
 }
 @Composable fun ReportScreen(vm:MaliViewModel,documentActive:(Boolean)->Unit){
+ val ctx=androidx.compose.ui.platform.LocalContext.current
+ var share by remember{mutableStateOf(false)}
  val today=LocalDate.now()
  var from by remember{mutableStateOf(today.withDayOfMonth(1).toString())};var to by remember{mutableStateOf(today.toString())}
  var previousFrom by remember{mutableStateOf("")};var previousTo by remember{mutableStateOf("")}
@@ -53,9 +55,10 @@ import java.math.BigInteger
   if(loading)item{LinearProgressIndicator(Modifier.fillMaxWidth());Text(vm.t("حساب التقرير…","Calculating report…"))}else if(report==null)item{Text(vm.t("تحقق من تواريخ الفترتين","Check the date ranges"),color=MaterialTheme.colorScheme.error)}
   report?.let{r->
    item{Surface(shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.primaryContainer){Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-    Text(vm.t("صافي التدفق","Net flow"),style=MaterialTheme.typography.titleMedium)
+    Text(vm.t("صافي الدخل والإنفاق المؤكد","Net confirmed income and spending"),style=MaterialTheme.typography.titleMedium)
     Text(if(vm.hidden)"••••••" else runCatching{(r.income+(-r.expense)).format()}.getOrDefault(vm.t("خارج النطاق","Out of range")),style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold)
     Text(vm.t("الدخل: ","Income: ")+vm.amount(r.income));Text(vm.t("المصروف الصافي: ","Net expense: ")+vm.amount(r.expense))
+    listOf("UNCLASSIFIED_IN" to vm.t("وارد غير مصنف","Unclassified inflow"),"UNCLASSIFIED_OUT" to vm.t("صادر غير مصنف","Unclassified outflow"),"BALANCE_ADJUSTMENT" to vm.t("تسويات الرصيد","Balance adjustments")).forEach{(kind,label)->val sum=r.lines.filter{it.kind==kind}.fold(BigInteger.ZERO){v,e->v+BigInteger.valueOf(e.amount.minor)};if(sum.signum()!=0)Text(label+": "+if(sum.bitLength()<=63)vm.amount(Money(r.filter.currency,sum.toLong()))else "—")}
     Text(vm.t("الفترة المقارنة: ","Comparison: ")+vm.amount(r.previousExpense),style=MaterialTheme.typography.bodySmall)
     if(!vm.hidden){
      val max=listOf(r.income.minor,r.expense.minor,r.previousIncome.minor,r.previousExpense.minor,1L).max()
@@ -83,8 +86,17 @@ import java.math.BigInteger
    if(showDetails)items(r.lines.take(100)){l->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(l.date+" · "+l.title,modifier=Modifier.weight(1f));Text(vm.amount(l.amount))}}
    item{Text(vm.t("تصدير تقرير يدويًا","Export report manually"),style=MaterialTheme.typography.titleMedium)
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){listOf("CSV","PDF","XLSX").forEach{type->OutlinedButton(onClick={export=type},enabled=!vm.hidden&&!vm.busy){Text(type)}}}
+    OutlinedButton(onClick={share=true},enabled=!vm.hidden&&!vm.busy,modifier=Modifier.fillMaxWidth()){Text(vm.t("مشاركة ملخص دون أسماء مع ChatGPT أو تطبيق آخر","Share anonymous summary with ChatGPT or another app"))}
    }
   }
+ }
+ if(share&&!vm.hidden&&report!=null){
+  val r=checkNotNull(report)
+  val summary=AnalysisShare.text(r)
+  AlertDialog(onDismissRequest={share=false},title={Text(vm.t("معاينة المعلومات التي ستشاركها","Preview shared information"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+   Text(vm.t("لن يرسل مالي أي بيانات تلقائيًا. الملخص لا يتضمن أسماء أو حسابات أو نصوص الرسائل، لكنه يتضمن أرقامك المالية.","Mali sends nothing automatically. The summary omits names, accounts and message text, but contains financial amounts."))
+   Text(summary,style=MaterialTheme.typography.bodySmall)
+  }},confirmButton={TextButton(onClick={share=false;ctx.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT,summary),vm.t("مشاركة الملخص","Share summary")))}){Text(vm.t("مشاركة","Share"))}},dismissButton={TextButton(onClick={share=false}){Text(vm.t("إلغاء","Cancel"))}})
  }
  if(export.isNotBlank())AlertDialog(onDismissRequest={export=""},title={Text(vm.t("تصدير غير مشفر","Unencrypted export"))},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text(vm.t("الملف غير مشفر. اختر مكانًا محليًا وآمنًا ولا تشاركه دون مراجعة.","This file is unencrypted. Choose a safe local location and review it before sharing."))

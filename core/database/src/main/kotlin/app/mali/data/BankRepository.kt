@@ -32,7 +32,17 @@ class BankRepository(private val db:MaliDatabase){
   ledger.addAccount(a,null);dao.putSender(s)
  }
  suspend fun removeSender(id:String)=db.withTransaction{dao.removeSender(id)}
+ suspend fun unresolvedCount():Int=dao.unresolvedCount()
  suspend fun capture(e:BankEvent):Boolean=db.withTransaction{dao.insertSms(e)!=-1L}
+ /** An official statement row already booked with the same reference is not a second movement. */
+ suspend fun linkStatementEvidence(eventId:String,entryId:String,referenceKey:String,accountId:String,minor:Long,income:Boolean):Boolean=db.withTransaction{
+  val e=dao.sms().singleOrNull{it.id==eventId&&it.status=="REVIEW"}?:return@withTransaction false
+  val entry=dao.entries().singleOrNull{it.id==entryId&&it.deletedAt==null&&it.source=="statement:"+referenceKey}?:return@withTransaction false
+  val day=java.time.Instant.ofEpochMilli(e.received).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+  require(entry.accountId==accountId&&entry.minor==minor&&minor>0&&entry.kind==(if(income)"UNCLASSIFIED_IN" else "UNCLASSIFIED_OUT")&&Planning.day(entry)==day)
+  dao.updateSms(e.copy(status="DUPLICATE",entryId=entry.id,referenceKey=referenceKey,reason="statement reference"))
+  true
+ }
  suspend fun confirm(id:String,entry:Entry,fee:Entry?,referenceKey:String?,templates:List<BankTemplate>,opening:Entry?=null,reportedBalance:Long?=null,referenceAliases:Set<String> = emptySet()):Boolean=db.withTransaction{
   val e=dao.sms().single{it.id==id};if(e.status!="REVIEW")return@withTransaction false
   if(referenceKey!=null){
@@ -42,7 +52,13 @@ class BankRepository(private val db:MaliDatabase){
    if(old!=null){
     val previous=dao.entries().firstOrNull{it.id==old.entryId}
     val oldFee=dao.entries().firstOrNull{it.source==old.id+":fee"}
-    val same=kotlin.math.abs(old.received-e.received)<=72L*3600000&&previous!=null&&previous.deletedAt==null&&previous.kind==entry.kind&&previous.minor==entry.minor&&previous.currency==entry.currency&&previous.accountId==entry.accountId&&oldFee?.minor==fee?.minor
+    val ordinary=previous!=null&&(previous.kind==entry.kind||previous.kind=="INTERNAL_TRANSFER_OUT"&&entry.kind=="UNCLASSIFIED_OUT"||previous.kind=="INTERNAL_TRANSFER_IN"&&entry.kind=="UNCLASSIFIED_IN")&&previous.minor==entry.minor&&oldFee?.minor==fee?.minor
+    val cashExchange=previous!=null&&previous.kind=="TRANSFER"&&entry.kind=="UNCLASSIFIED_OUT"&&fee==null&&(oldFee==null||oldFee.relatedId==previous.id&&oldFee.deletedAt==null)&&runCatching{Math.addExact(previous.minor,oldFee?.minor?:0L)}.getOrNull()==entry.minor
+    val debtTransfer=previous!=null&&previous.kind=="TRANSFER"&&previous.personKey.isNotBlank()&&previous.minor==entry.minor&&fee==null&&oldFee==null&&(
+     entry.kind=="UNCLASSIFIED_OUT"&&previous.accountId==entry.accountId&&previous.otherId?.startsWith("person-debt:")==true||
+     entry.kind=="UNCLASSIFIED_IN"&&previous.otherId==entry.accountId&&previous.accountId.startsWith("person-debt:"))
+    val reclassified=previous!=null&&previous.minor==entry.minor&&oldFee?.minor==fee?.minor&&((previous.kind=="EXPENSE"&&entry.kind=="UNCLASSIFIED_OUT")||(previous.kind=="INCOME"&&entry.kind=="UNCLASSIFIED_IN"))&&dao.revisions().any{it.entryId==previous.id&&it.action=="CLASSIFY"}
+    val same=kotlin.math.abs(old.received-e.received)<=72L*3600000&&previous!=null&&previous.deletedAt==null&&previous.currency==entry.currency&&((ordinary||cashExchange||reclassified)&&previous.accountId==entry.accountId||debtTransfer)
     dao.updateSms(if(same)e.copy(status="DUPLICATE",reason="reference",body=null,entryId=previous?.id,referenceKey=referenceKey)else e.copy(reason="reference conflict"))
     return@withTransaction false
    }
@@ -54,6 +70,24 @@ class BankRepository(private val db:MaliDatabase){
   val mismatch=mismatch(entry.accountId,e.received,reportedBalance)
   dao.updateSms(e.copy(status="POSTED",entryId=entry.id,referenceKey=referenceKey,reason=if(mismatch)"balance mismatch" else ""))
   templates.forEach{dao.putTemplate(it)}
+  true
+ }
+ /** Convert already-booked legs to a linked internal transfer; no additional postings. */
+ suspend fun linkPostedTransfer(outId:String,inId:String):Boolean=db.withTransaction{
+  if(outId==inId)return@withTransaction false
+  val s=ledger.snapshot()
+  val out=s.sms.singleOrNull{it.id==outId&&it.status=="POSTED"&&it.reason in setOf("","balance mismatch")}?:return@withTransaction false
+  val incoming=s.sms.singleOrNull{it.id==inId&&it.status=="POSTED"&&it.reason in setOf("","balance mismatch")}?:return@withTransaction false
+  if(out.referenceKey==null||incoming.referenceKey==null)return@withTransaction false
+  val d=s.activeEntries.singleOrNull{it.id==out.entryId&&it.kind=="UNCLASSIFIED_OUT"&&it.source==outId}?:return@withTransaction false
+  val c=s.activeEntries.singleOrNull{it.id==incoming.entryId&&it.kind=="UNCLASSIFIED_IN"&&it.source==inId}?:return@withTransaction false
+  if(d.accountId==c.accountId||d.currency!=c.currency||d.minor!=c.minor||d.relatedId!=null||c.relatedId!=null||d.category.isNotBlank()||c.category.isNotBlank()||s.entries.any{it.source==outId+":fee"||it.source==inId+":fee"}||s.revisions.any{it.entryId==d.id||it.entryId==c.id})return@withTransaction false
+  val nd=d.copy(kind="INTERNAL_TRANSFER_OUT",relatedId=c.id)
+  val nc=c.copy(kind="INTERNAL_TRANSFER_IN",relatedId=d.id)
+  JournalRepository.validateSnapshot(s.copy(entries=s.entries.map{when(it.id){d.id->nd;c.id->nc;else->it}}))
+  val now=System.currentTimeMillis()
+  listOf(d,c).forEach{dao.insertRevision(EntryRevision(java.util.UUID.randomUUID().toString(),it.id,EntryJson.encode(it).toString(),now,"LINK_TRANSFER"))}
+  dao.updateEntry(nd);dao.updateEntry(nc)
   true
  }
  suspend fun confirmTransfer(outId:String,inId:String,entries:List<Entry>,outReference:String,inReference:String,templates:List<BankTemplate>,debitBalance:Long?=null,creditBalance:Long?=null):Boolean=db.withTransaction{

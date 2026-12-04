@@ -30,6 +30,13 @@ object OnlineUpdate {
   }
   throw IOException("Too many redirects")
  }
+ suspend fun templatePack():ByteArray=withContext(Dispatchers.IO){
+  read(UpdatePolicy.TEMPLATE_PACK){conn->
+   val out=java.io.ByteArrayOutputStream()
+   conn.inputStream.use{input->val buffer=ByteArray(4096);while(true){currentCoroutineContext().ensureActive();val n=input.read(buffer);if(n<0)break;require(out.size()+n<=TemplatePacks.MAX_BYTES);out.write(buffer,0,n)}}
+   out.toByteArray()
+  }
+ }
  suspend fun check():UpdatePolicy.Release=withContext(Dispatchers.IO){
   read(UpdatePolicy.MANIFEST){conn->
    val out=java.io.ByteArrayOutputStream()

@@ -10,8 +10,8 @@ android {
         applicationId = "app.mali"
         minSdk = 29
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.4.0"
+        versionCode = 7
+        versionName = "2.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }
@@ -21,6 +21,7 @@ android {
 kotlin { jvmToolchain(17) }
 dependencies {
     implementation(project(":core:money")); implementation(project(":core:ledger")); implementation(project(":core:sms")); implementation(project(":core:security")); implementation(project(":core:database"))
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")

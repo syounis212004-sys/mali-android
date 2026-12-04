@@ -7,9 +7,9 @@ import app.mali.money.*
 import app.mali.ledger.*
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 @Entity(tableName="accounts")
-data class Account(@PrimaryKey val id:String,val name:String,val currency:String,val type:String)
+data class Account(@PrimaryKey val id:String,val name:String,val currency:String,val type:String,@ColumnInfo(defaultValue="0") val startAt:Long=0)
 @Entity(tableName="entries",indices=[Index(value=["source"],unique=true),Index("accountId"),Index("date")])
-data class Entry(@PrimaryKey val id:String,val accountId:String,val otherId:String?,val kind:String,val currency:String,val minor:Long,val title:String,val category:String,val date:Long,val source:String?=null,val groupId:String?=null,val relatedId:String?=null,val deletedAt:Long?=null,@ColumnInfo(defaultValue="\'\'") val notes:String=""){
+data class Entry(@PrimaryKey val id:String,val accountId:String,val otherId:String?,val kind:String,val currency:String,val minor:Long,val title:String,val category:String,val date:Long,val source:String?=null,val groupId:String?=null,val relatedId:String?=null,val deletedAt:Long?=null,@ColumnInfo(defaultValue="\'\'") val notes:String="",@ColumnInfo(defaultValue="''") val personKey:String="",@ColumnInfo(defaultValue="''") val personName:String=""){
  fun journal()=Journal.create(id,accountId,otherId,Kind.valueOf(kind),Money(Currency.valueOf(currency),minor))
 }
 @Entity(tableName="budgets")
@@ -69,6 +69,7 @@ interface MaliDao{
  @Query("DELETE FROM entry_revisions") suspend fun clearRevisions()
  @Query("SELECT * FROM bank_senders ORDER BY id") suspend fun senders():List<BankSender>
  @Query("SELECT * FROM bank_events ORDER BY received DESC") suspend fun sms():List<BankEvent>
+ @Query("SELECT COUNT(*) FROM bank_events WHERE status = 'REVIEW'") suspend fun unresolvedCount():Int
  @Query("SELECT * FROM bank_templates") suspend fun templates():List<BankTemplate>
  @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun putSender(s:BankSender)
  @Query("DELETE FROM bank_senders WHERE id=:id") suspend fun removeSender(id:String)
@@ -91,7 +92,7 @@ interface MaliDao{
  @Query("DELETE FROM budgets") suspend fun clearBudgets()
  @Query("DELETE FROM rules") suspend fun clearRules()
 }
-@Database(entities=[Account::class,Entry::class,Budget::class,IgnoreRule::class,BankSender::class,BankEvent::class,BankTemplate::class,FinanceCategory::class,FxQuote::class,QuickEntry::class,ExpenseSplit::class,EntryRevision::class,PlanItem::class,PlanPayment::class,BudgetPolicy::class,Receipt::class,DedupKey::class],version=4,exportSchema=true)
+@Database(entities=[Account::class,Entry::class,Budget::class,IgnoreRule::class,BankSender::class,BankEvent::class,BankTemplate::class,FinanceCategory::class,FxQuote::class,QuickEntry::class,ExpenseSplit::class,EntryRevision::class,PlanItem::class,PlanPayment::class,BudgetPolicy::class,Receipt::class,DedupKey::class],version=6,exportSchema=true)
 abstract class MaliDatabase:RoomDatabase(){
  abstract fun dao():MaliDao
  companion object{
@@ -147,9 +148,13 @@ abstract class MaliDatabase:RoomDatabase(){
     db.execSQL("CREATE TABLE dedup_keys (id TEXT NOT NULL PRIMARY KEY, secret TEXT NOT NULL)")
    }
   }
+  val MIGRATION_4_5=object:Migration(4,5){
+   override fun migrate(db:SupportSQLiteDatabase){db.execSQL("ALTER TABLE accounts ADD COLUMN startAt INTEGER NOT NULL DEFAULT 0")}
+  }
+  val MIGRATION_5_6=object:Migration(5,6){override fun migrate(db:SupportSQLiteDatabase){db.execSQL("ALTER TABLE entries ADD COLUMN personKey TEXT NOT NULL DEFAULT ''");db.execSQL("ALTER TABLE entries ADD COLUMN personName TEXT NOT NULL DEFAULT ''")}}
   fun open(context:Context,password:ByteArray,name:String="mali.db"):MaliDatabase{
    System.loadLibrary("sqlcipher")
-   return Room.databaseBuilder(context.applicationContext,MaliDatabase::class.java,name).openHelperFactory(SupportOpenHelperFactory(password.copyOf())).addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4).build()
+   return Room.databaseBuilder(context.applicationContext,MaliDatabase::class.java,name).openHelperFactory(SupportOpenHelperFactory(password.copyOf())).addMigrations(MIGRATION_1_2,MIGRATION_2_3,MIGRATION_3_4,MIGRATION_4_5,MIGRATION_5_6).build()
   }
  }
 }
@@ -159,14 +164,15 @@ class JournalRepository(private val db:MaliDatabase){
  suspend fun snapshot()=db.withTransaction{read()}
  suspend fun bankSnapshot()=db.withTransaction{Snapshot(accounts=dao.accounts(),entries=dao.entries(),rules=dao.rules(),senders=dao.senders(),sms=dao.sms(),templates=dao.templates(),dedupKeys=dao.dedupKeys())}
  suspend fun addAccount(a:Account,opening:Entry?)=db.withTransaction{
-  require(a.id.isNotBlank()&&!a.id.startsWith("@")&&a.name.isNotBlank()&&a.name.length<=100);Currency.valueOf(a.currency)
+  require(a.id.isNotBlank()&&!a.id.startsWith("@")&&a.name.isNotBlank()&&a.name.length<=100&&a.startAt>=0);Currency.valueOf(a.currency)
   val s=read();validateTotals(s.accounts+a,s.entries+listOfNotNull(opening))
   dao.insertAccount(a)
-  if(opening!=null){require(opening.accountId==a.id&&opening.currency==a.currency&&opening.kind==Kind.OPENING.name);opening.journal();dao.insertEntry(opening)}
+  if(opening!=null){require(opening.accountId==a.id&&opening.currency==a.currency&&opening.kind==Kind.OPENING.name&&opening.date>=a.startAt);opening.journal();dao.insertEntry(opening)}
  }
  suspend fun post(e:Entry):Boolean=db.withTransaction{
   val s=read()
   if(e.source!=null&&s.entries.any{it.source==e.source})return@withTransaction false
+  require(e.kind !in setOf("INTERNAL_TRANSFER_OUT","INTERNAL_TRANSFER_IN")){"Paired transfers require atomic linking"}
   validateEntry(e,s.accounts)
   val next=s.entries+e
   validateTotals(s.accounts,next)
@@ -214,21 +220,22 @@ class JournalRepository(private val db:MaliDatabase){
  companion object{
   fun validateEntry(e:Entry,accounts:List<Account>){
    require(e.title.length in 1..150 && e.category.length<=100 && e.date>=0)
-   val a=accounts.single{it.id==e.accountId};require(a.currency==e.currency)
-   if(e.kind==Kind.TRANSFER.name){val b=accounts.single{it.id==e.otherId};require(b.currency==e.currency)}else require(e.otherId==null)
+   require((e.personKey.isEmpty()&&e.personName.isEmpty())||(e.personKey.matches(Regex("[a-f0-9]{64}"))&&e.personName.length in 1..100))
+   val a=accounts.single{it.id==e.accountId};require(a.currency==e.currency&&e.date>=a.startAt)
+   if(e.kind==Kind.TRANSFER.name){val b=accounts.single{it.id==e.otherId};require(b.currency==e.currency&&e.date>=b.startAt)}else require(e.otherId==null)
    e.journal()
   }
   fun validateBudget(b:Budget){require(b.minor>0&&b.category.length in 1..100);Currency.valueOf(b.currency)}
   fun validateTotals(accounts:List<Account>,entries:List<Entry>){
    val js=entries.filter{it.deletedAt==null}.map{it.journal()}
-   accounts.forEach{Ledger.balance(it.id,Currency.valueOf(it.currency),js)}
-   Currency.entries.forEach{c->listOf(Kind.INCOME,Kind.EXPENSE).forEach{Ledger.total(it,c,js)}}
+   accounts.forEach{a->val b=Ledger.balance(a.id,Currency.valueOf(a.currency),js);if(a.id.startsWith("person-debt:")){require(a.type=="DEBT");require(if(a.id.endsWith(":R"))b.minor>=0L else a.id.endsWith(":P")&&b.minor<=0L)}}
+   Currency.entries.forEach{c->listOf(Kind.INCOME,Kind.EXPENSE,Kind.UNCLASSIFIED_IN,Kind.UNCLASSIFIED_OUT,Kind.BALANCE_ADJUSTMENT).forEach{Ledger.total(it,c,js)}}
    Currency.entries.forEach{c->accounts.filter{it.currency==c.name}.fold(Money(c,0)){sum,a->sum+Ledger.balance(a.id,c,js)}}
   }
   fun validateSnapshot(s:Snapshot){
    require(s.accounts.size<=1000&&s.entries.size<=50000&&s.budgets.size<=1000&&s.rules.size<=1000)
    require(s.accounts.map{it.id}.distinct().size==s.accounts.size&&s.entries.map{it.id}.distinct().size==s.entries.size&&s.entries.mapNotNull{it.source}.let{it.size==it.distinct().size})
-   s.accounts.forEach{require(it.id.isNotBlank()&&!it.id.startsWith("@")&&it.name.length in 1..100);Currency.valueOf(it.currency)}
+   s.accounts.forEach{require(it.id.isNotBlank()&&!it.id.startsWith("@")&&it.name.length in 1..100&&it.startAt>=0);Currency.valueOf(it.currency)}
    s.entries.forEach{validateEntry(it,s.accounts)};s.budgets.forEach(::validateBudget);s.rules.forEach{require(it.id.matches(Regex("[a-f0-9]{64}")))}
    require(s.senders.size<=1000&&s.sms.size<=50000&&s.templates.size<=10000)
    require(s.senders.map{it.id}.distinct().size==s.senders.size&&s.sms.map{it.id}.distinct().size==s.sms.size&&s.templates.map{it.id}.distinct().size==s.templates.size)
