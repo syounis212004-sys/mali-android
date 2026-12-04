@@ -17,7 +17,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
    return candidates.filter{s.accounts.any{a->a.id==it.accountId&&a.currency==parsed.amount.currency.name}}.singleOrNull()
   }
   fun mapped(s:Snapshot,e:BankEvent):MappedBankEvent?{
-   val p=e.body?.let{BankParsing.parse(e.sender,it)} as? BankResult.Candidate?:return null
+   val p=e.body?.let{body->(BankParsing.parse(e.sender,body) as? BankResult.Candidate)?:if(e.status=="REVIEW"&&e.reason=="direction")VerifiedDirection.learn(s,e.sender,e.channel,body,e.received)else null}?:return null
    val link=mapping(s,e.sender,p,e.channel)?:return null
    val account=s.accounts.single{it.id==link.accountId}
    if(e.received<account.startAt)return null
@@ -25,7 +25,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   }
   fun pair(s:Snapshot,e:BankEvent):BankPair?{
    val a=mapped(s,e)?.takeIf{it.parsed.transfer&&it.event.status=="REVIEW"}?:return null
-   val others=s.sms.filter{it.status=="REVIEW"}.mapNotNull{mapped(s,it)}.filter{it.parsed.transfer}
+   val others=s.sms.filter{it.status=="REVIEW"&&it.reason!="manual review"}.mapNotNull{mapped(s,it)}.filter{it.parsed.transfer}
    val b=TransferMatch.unique(a.transferCandidate(),others.map{it.transferCandidate()})?:return null
    val match=others.single{it.event.id==b.id}
    val pair=if(a.parsed.income)BankPair(match,a)else BankPair(a,match)
@@ -56,7 +56,8 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   if(snap.sms.any{it.id==key})return AcceptOutcome.DUPLICATE
   val templateKey=BankParser.template(s.sender,s.body)
   if(snap.rules.any{it.id==templateKey}){bank.capture(BankEvent(key,sender,null,s.date,"IGNORED","rule",channel=s.channel,deliveryKey=s.deliveryKey));return AcceptOutcome.IGNORED}
-  val parsed=BankParsing.parse(sender,s.body)
+  val builtIn=BankParsing.parse(sender,s.body)
+  val parsed=if(allowAuto&&builtIn is BankResult.Review&&builtIn.reason=="direction")VerifiedDirection.learn(snap,sender,s.channel,s.body,s.date)?:builtIn else builtIn
   if(parsed==BankResult.Ignored)return AcceptOutcome.IGNORED
   if(BankParser.isExceptional(s.body)){
    bank.capture(BankEvent(key,sender,null,s.date,"IGNORED","not completed",channel=s.channel,deliveryKey=s.deliveryKey))
@@ -122,11 +123,11 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   }
   val event=BankEvent(key,sender,s.body,s.date,reason=reason,channel=s.channel,deliveryKey=s.deliveryKey,bodyHmac=digests[active.id],hmacKeyId=active.id,patternKey=templateKey,merchantKey=candidate?.merchant?.takeIf{it.isNotBlank()}?.let{BankParser.merchantKey(sender,it,candidate.amount.currency)})
   if(!bank.capture(event))return AcceptOutcome.DUPLICATE
-  if(statementMatch!=null&&statementRef!=null){bank.linkStatementEvidence(event.id,statementMatch.id,statementRef,checkNotNull(a).id,checkNotNull(candidate).amount.minor,candidate.income);return AcceptOutcome.CAPTURED}
+  if(allowAuto&&!blocked&&statementMatch!=null&&statementRef!=null){bank.linkStatementEvidence(event.id,statementMatch.id,statementRef,checkNotNull(a).id,checkNotNull(candidate).amount.minor,candidate.income);return AcceptOutcome.CAPTURED}
   if(allowAuto&&!blocked&&parsed is BankResult.Candidate&&parsed.transfer&&!possibleDuplicate){
    val updated=repo.bankSnapshot()
    val pair=pair(updated,event)
-   if(pair!=null&&listOf(pair.debit,pair.credit).all{m->m.sender.auto&&m.event.reason !in setOf("possible duplicate","pattern paused")&&m.parsed.fee==null}){
+   if(pair!=null&&listOf(pair.debit,pair.credit).all{m->m.sender.auto&&m.event.reason !in setOf("possible duplicate","pattern paused","manual review")&&m.parsed.fee==null}){
     confirmPair(pair,false)
    }else if(pair==null&&a!=null&&AutoDecisionPolicy.canPostUnclassifiedTransfer(parsed,link?.auto==true,possibleDuplicate,s.channel=="SMS"||s.channel=="NOTIFICATION"&&!s.deliveryKey.isNullOrBlank())){
     if(confirm(event,a,parsed.amount,parsed.income,parsed.merchant.ifBlank{"Bank transfer"},"",false,externalTransfer=true))linkPostedSameCurrency(event.id)
@@ -192,7 +193,8 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
  suspend fun confirm(e:BankEvent,a:Account,amount:Money,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false,externalTransfer:Boolean=false,feeMode:FeeMode?=null,rememberFee:Boolean=false):Boolean{
   require(amount.currency.name==a.currency&&amount.minor>0)
   require(e.body?.let{!BankParser.isExceptional(it)&&!BankParser.sensitive(it)}==true)
-  val p=e.body?.let{BankParsing.parse(e.sender,it)} as? BankResult.Candidate
+  val before=repo.bankSnapshot()
+  val p=e.body?.let{body->(BankParsing.parse(e.sender,body) as? BankResult.Candidate)?:VerifiedDirection.candidate(body,income)?.takeIf{it.amount==amount&&mapping(before,e.sender,it,e.channel)?.accountId==a.id&&VerifiedDirection.proves(before,a,e.received,it)}}
   require(p==null||p.amount.currency==amount.currency)
   require(p?.refund!=true&&(!externalTransfer&&p?.transfer!=true||externalTransfer&&p?.transfer==true&&p.amount==amount&&p.income==income))
   val matches=p!=null&&p.amount==amount&&p.income==income

@@ -398,7 +398,16 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   if(locked)return
   perform{
    val value=Money.parse(amount,Currency.valueOf(account.currency))
-   val posted=withContext(Dispatchers.IO){BankEngine(checkNotNull(repo),BankRepository(checkNotNull(db))).confirm(e,account,value,income,title,category,learn,opening,feeMode=feeMode,rememberFee=rememberFee)}
+   val posted=withContext(Dispatchers.IO){
+    val repository=checkNotNull(repo);val engine=BankEngine(repository,BankRepository(checkNotNull(db)))
+    val saved=engine.confirm(e,account,value,income,title,category,learn,opening,feeMode=feeMode,rememberFee=rememberFee)
+    if(saved&&e.reason=="direction"){
+     val after=repository.bankSnapshot()
+     val zone=ZoneId.systemDefault();val month=Instant.ofEpochMilli(e.received).atZone(zone).toLocalDate().withDayOfMonth(1)
+     after.sms.filter{it.status=="REVIEW"&&it.reason=="direction"&&it.sender==e.sender&&it.channel==e.channel&&it.received>=account.startAt&&Instant.ofEpochMilli(it.received).atZone(zone).toLocalDate()>=month}.sortedBy{it.received}.take(200).forEach{engine.retryMapped(it,true)}
+    }
+    saved
+   }
    refresh();message=if(posted)t("تم تسجيل الحركة","Transaction posted")else t("مرجع مكرر أو متعارض — لم تسجل حركة","Duplicate or conflicting reference — no transaction posted")
    if(posted||snapshot.sms.none{it.id==e.id&&it.status=="REVIEW"})onSaved()
   }
