@@ -17,6 +17,7 @@ import app.mali.money.*
  val grouped=s.activeEntries.filter{it.personKey.isNotBlank()&&it.kind !in setOf("INTERNAL_TRANSFER_OUT","INTERNAL_TRANSFER_IN")}.groupBy{it.personKey}
  var selected by remember{mutableStateOf("")}
  var adding by remember{mutableStateOf(false)}
+ var existingDebt by remember{mutableStateOf<Entry?>(null)}
  var assignment by remember{mutableStateOf<Entry?>(null)}
  val rows=grouped[selected].orEmpty()
  val label=rows.firstOrNull()?.personName.orEmpty()
@@ -30,7 +31,7 @@ import app.mali.money.*
     val p=debts.filter{it.id.endsWith(":P")}.fold(Money(c,0)){sum,a->sum+(-s.balance(a))}
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(vm.t("ليّ: ","Owed to me: ")+vm.amount(r));Text(vm.t("عليّ: ","I owe: ")+vm.amount(p))}
    }
-   Button(onClick={adding=true;selected=""},enabled=!vm.hidden&&!vm.busy&&s.accounts.any{it.type!="DEBT"}){Text(vm.t("سلفة أو سداد","Loan or repayment"))}
+   Button(onClick={adding=true;selected="";existingDebt=null},enabled=!vm.hidden&&!vm.busy&&s.accounts.any{it.type!="DEBT"}){Text(vm.t("سلفة أو سداد","Loan or repayment"))}
   }
   items(grouped.keys.sortedBy{grouped[it]?.firstOrNull()?.personName},key={it}){key->
    val entries=grouped.getValue(key)
@@ -39,16 +40,19 @@ import app.mali.money.*
   if(selected.isNotBlank())item{
    Text(label,style=MaterialTheme.typography.titleLarge)
    s.accounts.filter{it.id.startsWith("person-debt:"+selected+":")}.forEach{a->Text(vm.t(if(a.id.endsWith(":R"))"ليّ عنده: " else "عليّ له: ",if(a.id.endsWith(":R"))"Owed to me: " else "I owe: ")+vm.amount(if(a.id.endsWith(":R"))s.balance(a)else -s.balance(a)))}
-   Button(onClick={adding=true},enabled=!vm.hidden&&!vm.busy){Text(vm.t("سلفة أو سداد","Loan or repayment"))}
+   Button(onClick={adding=true;existingDebt=null},enabled=!vm.hidden&&!vm.busy){Text(vm.t("سلفة أو سداد","Loan or repayment"))}
    rows.take(200).forEach{e->
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(e.title+" • "+Planning.day(e));Text(vm.amount(Money(Currency.valueOf(e.currency),e.minor)))}
-    if(e.kind in setOf("UNCLASSIFIED_IN","UNCLASSIFIED_OUT"))TextButton(onClick={assignment=e},enabled=!vm.hidden&&!vm.busy){Text(vm.t("تعديل الشخص أو فصل الاسم","Edit person or split name"))}
+    if(e.kind in setOf("UNCLASSIFIED_IN","UNCLASSIFIED_OUT")){
+     TextButton(onClick={assignment=e},enabled=!vm.hidden&&!vm.busy){Text(vm.t("تعديل الشخص أو فصل الاسم","Edit person or split name"))}
+     TextButton(onClick={existingDebt=e;adding=true},enabled=!vm.hidden&&!vm.busy){Text(vm.t("ربط هذه الحركة بسلفة أو سداد","Link this movement to a loan or repayment"))}
+    }
    }
   }
   item{Text(vm.t("تحويلات بلا شخص محدد","Transfers without a person"),style=MaterialTheme.typography.titleMedium)}
   items(s.activeEntries.filter{it.personKey.isBlank()&&it.kind in setOf("UNCLASSIFIED_OUT","UNCLASSIFIED_IN")}.take(100),key={it.id}){e->TextButton(onClick={assignment=e},enabled=!vm.hidden&&!vm.busy){Text(e.title+" • "+vm.amount(Money(Currency.valueOf(e.currency),e.minor)))}}
  }
- if(adding&&!vm.hidden)DebtDialog(vm,label,selected){adding=false}
+ if(adding&&!vm.hidden)DebtDialog(vm,label,selected,existingDebt){adding=false;existingDebt=null}
  assignment?.takeIf{!vm.hidden}?.let{e->
   var name by remember(e.id){mutableStateOf(e.personName)}
   var separate by remember(e.id){mutableStateOf(false)}
@@ -61,17 +65,22 @@ import app.mali.money.*
   }},confirmButton={TextButton(onClick={vm.advanced{it.assignPerson(e.id,name,separate,merge.ifBlank{null})};assignment=null},enabled=!vm.busy){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick={assignment=null}){Text(vm.t("إلغاء","Cancel"))}})
  }
 }
-@Composable private fun DebtDialog(vm:MaliViewModel,initial:String,key:String,close:()->Unit){
+@Composable private fun DebtDialog(vm:MaliViewModel,initial:String,key:String,original:Entry?,close:()->Unit){
  var name by remember{mutableStateOf(initial)}
- var account by remember{mutableStateOf(vm.snapshot.accounts.firstOrNull{it.type!="DEBT"}?.id.orEmpty())}
- var operation by remember{mutableStateOf("LEND")}
- var value by remember{mutableStateOf("")}
+ var account by remember{mutableStateOf(original?.accountId?:vm.snapshot.accounts.firstOrNull{it.type!="DEBT"}?.id.orEmpty())}
+ var operation by remember{mutableStateOf(if(original?.kind=="UNCLASSIFIED_IN")"BORROW"else"LEND")}
+ var value by remember{mutableStateOf(original?.let{java.math.BigDecimal.valueOf(it.minor,Currency.valueOf(it.currency).scale).toPlainString()}.orEmpty())}
+ var existing by remember{mutableStateOf(original?.id.orEmpty())}
  val a=vm.snapshot.accounts.firstOrNull{it.id==account}
  val money=a?.let{runCatching{Money.parse(value,Currency.valueOf(it.currency))}.getOrNull()}
+ val effectiveKey=key.ifBlank{PersonIdentity.key(name)}
+ val possible=vm.snapshot.activeEntries.filter{it.kind==(if(operation in setOf("LEND","REPAY"))"UNCLASSIFIED_OUT"else"UNCLASSIFIED_IN")&&it.accountId==account&&it.currency==a?.currency&&it.minor==money?.minor&&(it.personKey.isBlank()||it.personKey==effectiveKey)}
+ val recent=possible.any{kotlin.math.abs(System.currentTimeMillis()-it.date)<=86400000L}
  AlertDialog(onDismissRequest=close,title={Text(vm.t("سلفة أو سداد","Loan or repayment"))},text={Column(Modifier.verticalScroll(rememberScrollState())){
   OutlinedTextField(name,{name=it.take(100)},enabled=key.isBlank(),label={Text(vm.t("اسم الشخص","Person name"))})
-  listOf("LEND" to vm.t("أعطيته سلفة","I lent"),"BORROW" to vm.t("أخذت منه سلفة","I borrowed"),"COLLECT" to vm.t("سدد لي","They repaid me"),"REPAY" to vm.t("سددت له","I repaid")).forEach{(v,l)->Row{RadioButton(operation==v,{operation=v});TextButton(onClick={operation=v}){Text(l)}}}
-  Row(Modifier.horizontalScroll(rememberScrollState())){vm.snapshot.accounts.filter{it.type!="DEBT"}.forEach{acc->FilterChip(account==acc.id,{account=acc.id},{Text(acc.name+" "+acc.currency)})}}
-  OutlinedTextField(value,{value=it.take(40)},label={Text(vm.t("المبلغ","Amount"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
- }},confirmButton={TextButton(enabled=name.isNotBlank()&&money?.minor?.let{it>0}==true&&!vm.busy,onClick={vm.advanced{it.personDebt(name,key.ifBlank{PersonIdentity.key(name)},account,checkNotNull(money),operation)};close()}){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
+  listOf("LEND" to vm.t("أعطيته سلفة","I lent"),"BORROW" to vm.t("أخذت منه سلفة","I borrowed"),"COLLECT" to vm.t("سدد لي","They repaid me"),"REPAY" to vm.t("سددت له","I repaid")).filter{(v,_)->original==null||if(original.kind=="UNCLASSIFIED_IN")v in setOf("BORROW","COLLECT")else v in setOf("LEND","REPAY")}.forEach{(v,l)->Row{RadioButton(operation==v,{operation=v;if(original==null)existing=""});TextButton(onClick={operation=v;if(original==null)existing=""}){Text(l)}}}
+  Row(Modifier.horizontalScroll(rememberScrollState())){vm.snapshot.accounts.filter{it.type!="DEBT"}.forEach{acc->FilterChip(account==acc.id,{account=acc.id;existing=""},{Text(acc.name+" "+acc.currency)},enabled=original==null)}}
+  OutlinedTextField(value,{value=it.take(40);existing=""},label={Text(vm.t("المبلغ","Amount"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),enabled=original==null)
+  if(possible.isNotEmpty()){Text(vm.t("اربط الحركة الموجودة لتجنب الخصم مرتين","Link the existing movement to avoid duplicate posting"));possible.take(30).forEach{e->FilterChip(existing==e.id,{existing=e.id},{Text(e.title+" • "+Planning.day(e))})}}
+ }},confirmButton={TextButton(enabled=name.isNotBlank()&&money?.minor?.let{it>0}==true&&!vm.busy&&(!recent||existing.isNotBlank())&&(existing.isBlank()||possible.any{it.id==existing}),onClick={vm.advanced{it.personDebt(name,effectiveKey,account,checkNotNull(money),operation,existing.ifBlank{null})};close()}){Text(vm.t("حفظ","Save"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إلغاء","Cancel"))}})
 }

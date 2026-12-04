@@ -31,6 +31,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
    val pair=if(a.parsed.income)BankPair(match,a)else BankPair(a,match)
    return pair
   }
+  private fun debtLeg(entry:Entry,account:String,incoming:Boolean)=entry.kind=="TRANSFER"&&entry.personKey.isNotBlank()&&(if(incoming)entry.otherId==account&&entry.accountId.startsWith("person-debt:")else entry.accountId==account&&entry.otherId?.startsWith("person-debt:")==true)
   private fun matchingKinds(incoming:Boolean)=if(incoming)setOf("INCOME","UNCLASSIFIED_IN","INTERNAL_TRANSFER_IN","FX_IN","REFUND") else setOf("EXPENSE","UNCLASSIFIED_OUT","INTERNAL_TRANSFER_OUT","FX_OUT","TRANSFER")
   fun suggestedCategory(s:Snapshot,e:BankEvent,p:BankResult.Candidate?):String{
    val body=e.body?:return ""
@@ -73,14 +74,14 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   val statementReferenceEntry=statementRef?.let{r->snap.entries.singleOrNull{it.source=="statement:"+r}}
   val statementMatch=statementReferenceEntry?.takeIf{entry->a!=null&&candidate!=null&&entry.deletedAt==null&&entry.accountId==a.id&&entry.currency==a.currency&&entry.minor==candidate.amount.minor&&entry.kind==(if(candidate.income)"UNCLASSIFIED_IN" else "UNCLASSIFIED_OUT")&&sameDay(entry.date)&&candidate.fee==null}
   val statementAmbiguity=statementReferenceEntry!=null||a!=null&&candidate!=null&&snap.entries.any{entry->
-   entry.source?.startsWith("statement:")==true&&entry.accountId==a.id&&entry.currency==a.currency&&entry.minor==candidate.amount.minor&&entry.kind in matchingKinds(candidate.income)&&sameDay(entry.date)
+   entry.source?.startsWith("statement:")==true&&entry.currency==a.currency&&entry.minor==candidate.amount.minor&&(entry.accountId==a.id&&entry.kind in matchingKinds(candidate.income)||debtLeg(entry,a.id,candidate.income))&&sameDay(entry.date)
   }
   val refKeys=if(a!=null&&candidate?.reference!=null){val r=checkNotNull(candidate.reference);(snap.senders.filter{it.accountId==a.id}.map{BankParser.referenceId(it.address,a.id,r)}+BankParser.referenceId("ACCOUNT",a.id,r)+BankParser.referenceId(sender,a.id,r)).toSet()}else emptySet()
   // A known matching reference is resolved atomically by the repository. Similarity alone never merges records.
   val similarLedger=a!=null&&candidate!=null&&snap.entries.any{entry->
    val cashFee=if(entry.kind=="TRANSFER"&&entry.source!=null)snap.activeEntries.singleOrNull{it.relatedId==entry.id&&it.kind=="EXPENSE"&&it.source==entry.source+":fee"}else null
    val effectiveAmount=cashFee?.let{runCatching{Math.addExact(entry.minor,it.minor)}.getOrNull()}?:entry.minor
-   if(entry.accountId!=a.id||entry.currency!=candidate.amount.currency.name||effectiveAmount!=candidate.amount.minor||entry.kind !in matchingKinds(candidate.income)||kotlin.math.abs(entry.date-s.date)>600000L)return@any false
+   if(entry.currency!=candidate.amount.currency.name||effectiveAmount!=candidate.amount.minor||!(entry.accountId==a.id&&entry.kind in matchingKinds(candidate.income)||debtLeg(entry,a.id,candidate.income))||kotlin.math.abs(entry.date-s.date)>600000L)return@any false
    val prior=snap.sms.firstOrNull{it.entryId==entry.id&&it.status=="POSTED"}
    prior?.referenceKey==null||refKeys.isEmpty()
   }
@@ -181,7 +182,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   if(allowLearned&&event.reason in setOf("direction","ready")&&(p.reference.isNullOrBlank()||event.reason=="direction"&&event.body?.let(BankParser::parse) !is BankResult.Review))return false
   if(!m.sender.auto||p.refund||p.fee!=null||snap.templates.any{it.id==event.patternKey&&it.blocked})return false
   val statementConflict=snap.entries.any{it.source?.startsWith("statement:")==true&&it.accountId==m.account.id&&(it.source=="statement:"+p.reference?.let{ref->BankParser.referenceId("ACCOUNT",m.account.id,ref)}||it.currency==m.account.currency&&it.minor==p.amount.minor&&it.kind in matchingKinds(p.income)&&Planning.day(it)==java.time.Instant.ofEpochMilli(event.received).atZone(java.time.ZoneId.systemDefault()).toLocalDate())}
-  val ambiguous=statementConflict||snap.entries.any{it.accountId==m.account.id&&it.currency==p.amount.currency.name&&it.minor==p.amount.minor&&it.kind in matchingKinds(p.income)&&kotlin.math.abs(it.date-event.received)<=600000L&&p.reference==null}||
+  val ambiguous=statementConflict||snap.entries.any{it.currency==p.amount.currency.name&&it.minor==p.amount.minor&&(it.accountId==m.account.id&&it.kind in matchingKinds(p.income)||debtLeg(it,m.account.id,p.income))&&kotlin.math.abs(it.date-event.received)<=600000L&&p.reference==null}||
    snap.sms.any{other->other.id!=event.id&&other.status=="REVIEW"&&kotlin.math.abs(other.received-event.received)<=600000L&&mapped(snap,other)?.let{it.account.id==m.account.id&&it.parsed.amount==p.amount&&it.parsed.income==p.income&&(p.reference==null||it.parsed.reference==null)}==true}
   if(ambiguous)return false
   val posted=confirm(event,m.account,p.amount,p.income,p.merchant.ifBlank{"Bank transaction"},if(p.transfer)"" else suggestedCategory(snap,event,p),false,externalTransfer=p.transfer)

@@ -87,11 +87,19 @@ class LedgerExtras(private val db:MaliDatabase){
   revise(e,e.copy(personKey=key,personName=display),"PERSON_ASSIGNMENT",s)
  }
  /** Two debt accounts preserve gross receivables and payables independently. */
- suspend fun personDebt(name:String,key:String,accountId:String,amount:Money,operation:String)=db.withTransaction{
+ suspend fun personDebt(name:String,key:String,accountId:String,amount:Money,operation:String,existingId:String?=null)=db.withTransaction{
   val display=PersonIdentity.display(name);require(display.isNotEmpty()&&key.matches(Regex("[a-f0-9]{64}"))&&amount.minor>0)
   val s=repo.snapshot();val a=s.accounts.single{it.id==accountId}
   require(a.type!="DEBT"&&a.currency==amount.currency.name)
   require(operation in setOf("LEND","BORROW","COLLECT","REPAY"))
+  val outgoing=operation in setOf("LEND","REPAY")
+  val expectedKind=if(outgoing)"UNCLASSIFIED_OUT" else "UNCLASSIFIED_IN"
+  val existing=existingId?.let{s.activeEntries.single{e->e.id==it}}
+  if(existing!=null){
+   require(existing.kind==expectedKind&&existing.accountId==a.id&&existing.currency==a.currency&&existing.minor==amount.minor&&existing.groupId==null&&existing.relatedId==null&&(existing.personKey.isBlank()||existing.personKey==key)&&s.entries.none{it.relatedId==existing.id||existing.source!=null&&it.source==existing.source+":fee"}&&s.splits.none{it.entryId==existing.id}&&s.planPayments.none{it.entryId==existing.id})
+  }else{
+   require(s.activeEntries.none{it.kind==expectedKind&&it.accountId==a.id&&it.minor==amount.minor&&it.currency==a.currency&&(it.personKey.isBlank()||it.personKey==key)&&kotlin.math.abs(System.currentTimeMillis()-it.date)<=86400000L}){"Select the existing bank movement to avoid double posting"}
+  }
   val receivable=operation in setOf("LEND","COLLECT")
   val debtId=PersonIdentity.debtAccount(key,a.currency,receivable)
   val d=s.accounts.singleOrNull{it.id==debtId}?:Account(debtId,display,a.currency,"DEBT").also{require(operation in setOf("LEND","BORROW"));repo.addAccount(it,null)}
@@ -101,7 +109,13 @@ class LedgerExtras(private val db:MaliDatabase){
   if(operation=="REPAY")require(owed<=-amount.minor)
   val from=if(operation in setOf("LEND","REPAY"))a else d
   val to=if(from==a)d else a
-  check(repo.post(Entry(id(),from.id,to.id,"TRANSFER",a.currency,amount.minor,display,"",System.currentTimeMillis(),personKey=key,personName=display)))
+  if(existing==null)check(repo.post(Entry(id(),from.id,to.id,"TRANSFER",a.currency,amount.minor,display,"",System.currentTimeMillis(),personKey=key,personName=display)))
+  else revise(existing,existing.copy(accountId=from.id,otherId=to.id,kind="TRANSFER",category="",personKey=key,personName=display),"PERSON_DEBT_LINK",repo.snapshot())
+ }
+ suspend fun classifyUnclassified(entryId:String,category:String)=db.withTransaction{
+  val s=repo.snapshot();val e=s.activeEntries.single{it.id==entryId}
+  require(e.kind in setOf("UNCLASSIFIED_IN","UNCLASSIFIED_OUT")&&e.groupId==null&&e.relatedId==null&&category.trim().length in 1..100)
+  revise(e,e.copy(kind=if(e.kind=="UNCLASSIFIED_IN")"INCOME" else "EXPENSE",category=category.trim()),"CLASSIFY",s)
  }
  suspend fun refund(originalId:String,amount:Money,title:String)=db.withTransaction{
   val s=repo.snapshot();val original=s.activeEntries.single{it.id==originalId}

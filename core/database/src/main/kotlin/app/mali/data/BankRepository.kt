@@ -54,7 +54,11 @@ class BankRepository(private val db:MaliDatabase){
     val oldFee=dao.entries().firstOrNull{it.source==old.id+":fee"}
     val ordinary=previous!=null&&(previous.kind==entry.kind||previous.kind=="INTERNAL_TRANSFER_OUT"&&entry.kind=="UNCLASSIFIED_OUT"||previous.kind=="INTERNAL_TRANSFER_IN"&&entry.kind=="UNCLASSIFIED_IN")&&previous.minor==entry.minor&&oldFee?.minor==fee?.minor
     val cashExchange=previous!=null&&previous.kind=="TRANSFER"&&entry.kind=="UNCLASSIFIED_OUT"&&fee==null&&(oldFee==null||oldFee.relatedId==previous.id&&oldFee.deletedAt==null)&&runCatching{Math.addExact(previous.minor,oldFee?.minor?:0L)}.getOrNull()==entry.minor
-    val same=kotlin.math.abs(old.received-e.received)<=72L*3600000&&previous!=null&&previous.deletedAt==null&&(ordinary||cashExchange)&&previous.currency==entry.currency&&previous.accountId==entry.accountId
+    val debtTransfer=previous!=null&&previous.kind=="TRANSFER"&&previous.personKey.isNotBlank()&&previous.minor==entry.minor&&fee==null&&oldFee==null&&(
+     entry.kind=="UNCLASSIFIED_OUT"&&previous.accountId==entry.accountId&&previous.otherId?.startsWith("person-debt:")==true||
+     entry.kind=="UNCLASSIFIED_IN"&&previous.otherId==entry.accountId&&previous.accountId.startsWith("person-debt:"))
+    val reclassified=previous!=null&&previous.minor==entry.minor&&oldFee?.minor==fee?.minor&&((previous.kind=="EXPENSE"&&entry.kind=="UNCLASSIFIED_OUT")||(previous.kind=="INCOME"&&entry.kind=="UNCLASSIFIED_IN"))&&dao.revisions().any{it.entryId==previous.id&&it.action=="CLASSIFY"}
+    val same=kotlin.math.abs(old.received-e.received)<=72L*3600000&&previous!=null&&previous.deletedAt==null&&previous.currency==entry.currency&&((ordinary||cashExchange||reclassified)&&previous.accountId==entry.accountId||debtTransfer)
     dao.updateSms(if(same)e.copy(status="DUPLICATE",reason="reference",body=null,entryId=previous?.id,referenceKey=referenceKey)else e.copy(reason="reference conflict"))
     return@withTransaction false
    }

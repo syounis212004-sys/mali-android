@@ -161,6 +161,7 @@ private fun Money.decimal()=BigDecimal.valueOf(minor,currency.scale).toPlainStri
   if(vm.hidden){Text(vm.t("أظهر المبالغ قبل تعديل الحركة.","Show amounts before editing."));return@Column}
   when(mode){
    "EDIT"->{OutlinedTextField(title,{title=it.take(150)},label={Text(vm.t("الوصف","Title"))});OutlinedTextField(value,{value=it.take(40)},label={Text(vm.t("المبلغ","Amount"))},enabled=changeAmount);OutlinedTextField(cat,{cat=it.take(100)},label={Text(vm.t("التصنيف","Category"))});OutlinedTextField(notes,{notes=it.take(1000)},label={Text(vm.t("ملاحظات","Notes"))})}
+   "CLASSIFY"->{Text(vm.t("سيبقى الرصيد دون تغيير","The balance will not change"));OutlinedTextField(cat,{cat=it.take(100)},label={Text(vm.t("التصنيف","Category"))})}
    "REFUND"->OutlinedTextField(value,{value=it.take(40)},label={Text(vm.t("مبلغ الاسترداد","Refund amount"))})
    "SPLIT"->{OutlinedTextField(partCat,{partCat=it.take(100)},label={Text(vm.t("التصنيف الأول","First category"))});OutlinedTextField(partValue,{partValue=it.take(40)},label={Text(vm.t("المبلغ الأول","First amount"))});OutlinedTextField(partCat2,{partCat2=it.take(100)},label={Text(vm.t("التصنيف الثاني","Second category"))});OutlinedTextField(partValue2,{partValue2=it.take(40)},label={Text(vm.t("المبلغ الثاني","Second amount"))})}
    "ERASE"->Text(vm.t("حذف نهائي للحركة وسجل تعديلاتها. لا يمكن التراجع.","Permanently delete this entry and its history. Cannot undo."))
@@ -168,6 +169,7 @@ private fun Money.decimal()=BigDecimal.valueOf(minor,currency.scale).toPlainStri
     if(e.deletedAt!=null){TextButton(onClick={vm.advanced{it.restore(e.id)};close()}){Text(vm.t("استعادة","Restore"))};TextButton(onClick={mode="ERASE"}){Text(vm.t("حذف نهائي","Delete forever"))}}
     else{
      TextButton(onClick={mode="EDIT"}){Text(vm.t("تعديل","Edit"))};if(editable){TextButton(onClick={vm.advanced{it.trash(e.id)};close()}){Text(vm.t("نقل إلى السلة","Move to trash"))}}
+     if(e.kind in setOf("UNCLASSIFIED_IN","UNCLASSIFIED_OUT"))TextButton(onClick={mode="CLASSIFY"}){Text(vm.t("تصنيف كدخل أو مصروف","Classify as income or expense"))}
      if(e.kind=="EXPENSE"&&e.groupId==null&&s.splits.none{it.entryId==e.id})TextButton(onClick={mode="REFUND";value=""}){Text(vm.t("استرداد جزئي","Partial refund"))}
      if(e.kind=="EXPENSE"&&s.activeEntries.none{it.relatedId==e.id})TextButton(onClick={mode="SPLIT"}){Text(vm.t("تقسيم التصنيف","Split categories"))}
     }
@@ -176,7 +178,7 @@ private fun Money.decimal()=BigDecimal.valueOf(minor,currency.scale).toPlainStri
     if(!editable)Text(vm.t("يمكن تعديل الوصف والتصنيف، ولا تُحذف الحركة المرتبطة منفردة لحماية الترابط.","Linked entry metadata can be edited, but the entry cannot be deleted separately."))
    }
   }
- }},confirmButton={if(mode!="VIEW")TextButton(onClick={vm.advanced{x->when(mode){"EDIT"->x.edit(e.id,title,Money.parse(value,c).minor,cat,notes);"REFUND"->x.refund(e.id,Money.parse(value,c),vm.t("استرداد","Refund"));"SPLIT"->x.split(e.id,listOf(partCat to Money.parse(partValue,c).minor,partCat2 to Money.parse(partValue2,c).minor));"ERASE"->x.erase(e.id);else->Unit}};close()},enabled=!vm.busy&&!vm.hidden){Text(vm.t("تأكيد","Confirm"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إغلاق","Close"))}})
+ }},confirmButton={if(mode!="VIEW")TextButton(onClick={vm.advanced{x->when(mode){"EDIT"->x.edit(e.id,title,Money.parse(value,c).minor,cat,notes);"CLASSIFY"->x.classifyUnclassified(e.id,cat);"REFUND"->x.refund(e.id,Money.parse(value,c),vm.t("استرداد","Refund"));"SPLIT"->x.split(e.id,listOf(partCat to Money.parse(partValue,c).minor,partCat2 to Money.parse(partValue2,c).minor));"ERASE"->x.erase(e.id);else->Unit}};close()},enabled=!vm.busy&&!vm.hidden){Text(vm.t("تأكيد","Confirm"))}},dismissButton={TextButton(onClick=close){Text(vm.t("إغلاق","Close"))}})
 }
 
 @Composable private fun CategoryColors(selected:String,choose:(String)->Unit){
