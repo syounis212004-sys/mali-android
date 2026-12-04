@@ -68,6 +68,13 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   val a=snap.accounts.singleOrNull{it.id==link?.accountId}
   val candidate=parsed as? BankResult.Candidate
   if(a!=null&&s.date<a.startAt)return AcceptOutcome.IGNORED
+  val statementRef=if(a!=null&&candidate?.reference!=null)BankParser.referenceId("ACCOUNT",a.id,checkNotNull(candidate.reference))else null
+  fun sameDay(at:Long)=java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).toLocalDate()==java.time.Instant.ofEpochMilli(s.date).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+  val statementReferenceEntry=statementRef?.let{r->snap.entries.singleOrNull{it.source=="statement:"+r}}
+  val statementMatch=statementReferenceEntry?.takeIf{entry->a!=null&&candidate!=null&&entry.deletedAt==null&&entry.accountId==a.id&&entry.currency==a.currency&&entry.minor==candidate.amount.minor&&entry.kind==(if(candidate.income)"UNCLASSIFIED_IN" else "UNCLASSIFIED_OUT")&&sameDay(entry.date)&&candidate.fee==null}
+  val statementAmbiguity=statementReferenceEntry!=null||a!=null&&candidate!=null&&snap.entries.any{entry->
+   entry.source?.startsWith("statement:")==true&&entry.accountId==a.id&&entry.currency==a.currency&&entry.minor==candidate.amount.minor&&entry.kind in matchingKinds(candidate.income)&&sameDay(entry.date)
+  }
   val refKeys=if(a!=null&&candidate?.reference!=null){val r=checkNotNull(candidate.reference);(snap.senders.filter{it.accountId==a.id}.map{BankParser.referenceId(it.address,a.id,r)}+BankParser.referenceId("ACCOUNT",a.id,r)+BankParser.referenceId(sender,a.id,r)).toSet()}else emptySet()
   // A known matching reference is resolved atomically by the repository. Similarity alone never merges records.
   val similarLedger=a!=null&&candidate!=null&&snap.entries.any{entry->
@@ -83,7 +90,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
    prior.account.id==a.id&&prior.parsed.amount==candidate.amount&&prior.parsed.income==candidate.income&&
     (prior.parsed.reference==null||candidate.reference==null||prior.parsed.reference.equals(candidate.reference,true))
   }
-  val possibleDuplicate=similarLedger||similarPending||snap.sms.any{old->
+  val possibleDuplicate=statementAmbiguity||similarLedger||similarPending||snap.sms.any{old->
    if(old.status=="POSTED"&&old.referenceKey in refKeys)return@any false
    if(old.status=="IGNORED")return@any false
    old.sender==sender&&(old.body?.let(BankParser::normalize)==BankParser.normalize(s.body)||(old.hmacKeyId!=null&&old.bodyHmac!=null&&digests[old.hmacKeyId]==old.bodyHmac))&&
@@ -113,6 +120,7 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   }
   val event=BankEvent(key,sender,s.body,s.date,reason=reason,channel=s.channel,deliveryKey=s.deliveryKey,bodyHmac=digests[active.id],hmacKeyId=active.id,patternKey=templateKey,merchantKey=candidate?.merchant?.takeIf{it.isNotBlank()}?.let{BankParser.merchantKey(sender,it,candidate.amount.currency)})
   if(!bank.capture(event))return AcceptOutcome.DUPLICATE
+  if(statementMatch!=null&&statementRef!=null){bank.linkStatementEvidence(event.id,statementMatch.id,statementRef,checkNotNull(a).id,checkNotNull(candidate).amount.minor,candidate.income);return AcceptOutcome.CAPTURED}
   if(allowAuto&&!blocked&&parsed is BankResult.Candidate&&parsed.transfer&&!possibleDuplicate){
    val updated=repo.bankSnapshot()
    val pair=pair(updated,event)
@@ -169,11 +177,14 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
   val event=snap.sms.singleOrNull{it.id==e.id&&it.status=="REVIEW"&&it.reason=="account"}?:return false
   val m=mapped(snap,event)?:return false
   val p=m.parsed
-  if(!m.sender.auto||p.transfer||p.refund||p.fee!=null||snap.templates.any{it.id==event.patternKey&&it.blocked})return false
-  val ambiguous=snap.entries.any{it.accountId==m.account.id&&it.currency==p.amount.currency.name&&it.minor==p.amount.minor&&it.kind in matchingKinds(p.income)&&kotlin.math.abs(it.date-event.received)<=600000L&&p.reference==null}||
+  if(!m.sender.auto||p.refund||p.fee!=null||snap.templates.any{it.id==event.patternKey&&it.blocked})return false
+  val statementConflict=snap.entries.any{it.source?.startsWith("statement:")==true&&it.accountId==m.account.id&&(it.source=="statement:"+p.reference?.let{ref->BankParser.referenceId("ACCOUNT",m.account.id,ref)}||it.currency==m.account.currency&&it.minor==p.amount.minor&&it.kind in matchingKinds(p.income)&&Planning.day(it)==java.time.Instant.ofEpochMilli(event.received).atZone(java.time.ZoneId.systemDefault()).toLocalDate())}
+  val ambiguous=statementConflict||snap.entries.any{it.accountId==m.account.id&&it.currency==p.amount.currency.name&&it.minor==p.amount.minor&&it.kind in matchingKinds(p.income)&&kotlin.math.abs(it.date-event.received)<=600000L&&p.reference==null}||
    snap.sms.any{other->other.id!=event.id&&other.status=="REVIEW"&&kotlin.math.abs(other.received-event.received)<=600000L&&mapped(snap,other)?.let{it.account.id==m.account.id&&it.parsed.amount==p.amount&&it.parsed.income==p.income&&(p.reference==null||it.parsed.reference==null)}==true}
   if(ambiguous)return false
-  return confirm(event,m.account,p.amount,p.income,p.merchant.ifBlank{"Bank transaction"},suggestedCategory(snap,event,p),false)
+  val posted=confirm(event,m.account,p.amount,p.income,p.merchant.ifBlank{"Bank transaction"},if(p.transfer)"" else suggestedCategory(snap,event,p),false,externalTransfer=p.transfer)
+  if(posted&&p.transfer)linkPostedSameCurrency(event.id)
+  return posted
  }
  suspend fun confirm(e:BankEvent,a:Account,amount:Money,income:Boolean,title:String,category:String,learn:Boolean,opening:Boolean=false,externalTransfer:Boolean=false,feeMode:FeeMode?=null,rememberFee:Boolean=false):Boolean{
   require(amount.currency.name==a.currency&&amount.minor>0)

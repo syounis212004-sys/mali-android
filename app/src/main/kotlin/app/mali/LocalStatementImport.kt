@@ -14,7 +14,7 @@ object LocalStatementImport{
   val c=Currency.valueOf(a.currency)
   val active=s.activeEntries
   val adjustments=active.filter{it.accountId==a.id&&it.kind=="BALANCE_ADJUSTMENT"}.maxOfOrNull{it.date}
-  val events=s.sms.filter{it.status=="POSTED"&&it.entryId!=null}.groupBy{it.entryId}
+  val events=s.sms.filter{it.status in setOf("POSTED","DUPLICATE")&&it.entryId!=null}.groupBy{it.entryId}
   val pending=s.sms.filter{it.status=="REVIEW"&&s.senders.any{l->l.accountId==a.id&&l.address.equals(it.sender,true)&&l.channel==it.channel}}.map{Instant.ofEpochMilli(it.received).atZone(ZoneId.systemDefault()).toLocalDate()}.toSet()
   fun sourceRef(row:StatementRow)=row.reference?.let{BankParser.referenceId("ACCOUNT",a.id,it)}
   fun source(row:StatementRow):String{

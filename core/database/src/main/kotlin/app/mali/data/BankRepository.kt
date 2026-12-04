@@ -34,6 +34,15 @@ class BankRepository(private val db:MaliDatabase){
  suspend fun removeSender(id:String)=db.withTransaction{dao.removeSender(id)}
  suspend fun unresolvedCount():Int=dao.unresolvedCount()
  suspend fun capture(e:BankEvent):Boolean=db.withTransaction{dao.insertSms(e)!=-1L}
+ /** An official statement row already booked with the same reference is not a second movement. */
+ suspend fun linkStatementEvidence(eventId:String,entryId:String,referenceKey:String,accountId:String,minor:Long,income:Boolean):Boolean=db.withTransaction{
+  val e=dao.sms().singleOrNull{it.id==eventId&&it.status=="REVIEW"}?:return@withTransaction false
+  val entry=dao.entries().singleOrNull{it.id==entryId&&it.deletedAt==null&&it.source=="statement:"+referenceKey}?:return@withTransaction false
+  val day=java.time.Instant.ofEpochMilli(e.received).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+  require(entry.accountId==accountId&&entry.minor==minor&&minor>0&&entry.kind==(if(income)"UNCLASSIFIED_IN" else "UNCLASSIFIED_OUT")&&Planning.day(entry)==day)
+  dao.updateSms(e.copy(status="DUPLICATE",entryId=entry.id,referenceKey=referenceKey,reason="statement reference"))
+  true
+ }
  suspend fun confirm(id:String,entry:Entry,fee:Entry?,referenceKey:String?,templates:List<BankTemplate>,opening:Entry?=null,reportedBalance:Long?=null,referenceAliases:Set<String> = emptySet()):Boolean=db.withTransaction{
   val e=dao.sms().single{it.id==id};if(e.status!="REVIEW")return@withTransaction false
   if(referenceKey!=null){
