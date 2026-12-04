@@ -228,12 +228,20 @@ private enum class Page{HOME,ACCOUNTS,MOVES,BUDGET,MORE,LAB,BANK,LEDGER,SECURITY
  var raw by remember(a.id){mutableStateOf("")}
  val actual=runCatching{Money.parse(raw,c)}.getOrNull()
  val delta=actual?.let{runCatching{Math.subtractExact(it.minor,expected.minor)}.getOrNull()}
- val reviews=vm.snapshot.sms.filter{it.status=="REVIEW"}.count{e->BankEngine.mapped(vm.snapshot,e)?.account?.id==a.id||vm.snapshot.senders.any{it.accountId==a.id&&it.address.equals(e.sender,true)&&it.channel==e.channel}}
+ val diagnosis=remember(vm.snapshot,a.id,delta){BalanceDiagnosis.inspect(vm.snapshot,a,delta)}
+ val reviews=diagnosis.pending.size
  AlertDialog(onDismissRequest=close,title={Text(vm.t("حدّث رصيدي الآن","Update my balance"))},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
   Text(a.name);Text(vm.t("الرصيد المسجل: ","Recorded balance: ")+vm.amount(expected))
   OutlinedTextField(raw,{raw=it.take(40)},label={Text(vm.t("رصيدك الفعلي الآن","Actual balance now")+" "+a.currency)},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true)
   if(delta!=null){if(delta==0L)Text(vm.t("رصيدك مطابق","Balance matches"))else{Text(vm.t("فرق الرصيد: ","Difference: ")+vm.amount(Money(c,delta)),fontWeight=FontWeight.Bold);Text(vm.t("هذه تسوية مستقلة وليست دخلًا أو مصروفًا. راجع الحركات المفقودة أولًا، ويمكن حذف التسوية لاحقًا.","This is a separate adjustment, not income or expense. Review missing transactions first; the adjustment can be removed later."))}}
-  if(reviews>0)Text(vm.t("حركات مرتبطة بالحساب تحتاج مراجعة: ","Account movements needing review: ")+reviews)
+  diagnosis.anchor?.let{anchor->Text(vm.t("آخر رصيد ورد من البنك: ","Latest reported bank balance: ")+vm.amount(anchor.reported)+" • "+java.time.Instant.ofEpochMilli(anchor.date).atZone(ZoneId.systemDefault()).toLocalDate());Text(vm.t("رصيد الدفتر في ذلك الوقت: ","Ledger balance then: ")+vm.amount(anchor.recorded))}
+  if(reviews>0){
+   Text(vm.t("حركات مرتبطة بالحساب تحتاج مراجعة: ","Account movements needing review: ")+reviews)
+   if(diagnosis.exactSingle.isNotEmpty())Text(vm.t("هناك حركة محتملة تساوي الفرق؛ تحقق منها قبل التسوية.","A possible movement equals the difference; verify it before adjusting."))
+   if(diagnosis.pendingSumMatches)Text(vm.t("مجموع الحركات الواضحة المعلقة يساوي الفرق؛ ليس إثباتًا نهائيًا.","The clear pending movements sum to the difference; this is not proof."))
+   diagnosis.pending.take(5).forEach{m->Text(Planning.day(Entry("preview",a.id,null,"UNCLASSIFIED_IN",a.currency,1L,"Preview","",m.date)).toString()+" • "+(m.signed?.let{vm.amount(it)}?:vm.t("غير واضح","Unclear")))}
+   TextButton(onClick={vm.reprocessAccount(a.id)},enabled=!vm.busy){Text(vm.t("ابحث وأعد تحليل الحركات الموثقة","Search and reprocess verified movements"))}
+  }
  }},confirmButton={TextButton(enabled=delta!=null&&!vm.busy,onClick={if(delta!=0L){vm.advanced{it.settleBalance(a.id,expected,checkNotNull(actual))}};close()}){Text(if(delta==0L)vm.t("تم","Done")else vm.t("سجّل التسوية","Record adjustment"))}},dismissButton={TextButton(onClick=close){Text(vm.t("لاحقًا","Later"))}})
 }
 private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("بنك","Bank");"WALLET"->vm.t("محفظة","Wallet");"DEBT"->vm.t("التزام","Debt");else->vm.t("نقد","Cash")}
@@ -337,6 +345,7 @@ private fun typeLabel(vm:MaliViewModel,type:String)=when(type){"BANK"->vm.t("ب�
   TextButton(onClick={calc=!calc}){Text(vm.t("آلة حاسبة + − × ÷","Calculator + − × ÷"))}
   if(calc){listOf(listOf("7","8","9","+"),listOf("4","5","6","−"),listOf("1","2","3","×"),listOf("0",".","⌫","÷")).forEach{keys->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){keys.forEach{k->OutlinedButton(onClick={value=if(k=="⌫")value.dropLast(1)else (value+k).take(80)},modifier=Modifier.weight(1f)){Text(k)}}}};parsed?.let{Text("= "+vm.amount(it))}}
   OutlinedTextField(title,{title=it.take(150)},label={Text(vm.t("الوصف","Description"))},singleLine=true,modifier=Modifier.testTag("entryTitle"))
+  LocalVoiceInput(vm){spoken->val n=VoiceDraft.parse(spoken,Currency.valueOf(a.currency));if(n!=null){value=n.first;title=n.second}else title=spoken.take(150)}
   if(kind!="TRANSFER"){
    val recent=vm.snapshot.activeEntries.filter{it.kind==kind&&it.category.isNotBlank()}.map{it.category}.distinct().take(6)
    Choice(recent.map{it to it},category){category=it;if(title.isBlank())title=it}

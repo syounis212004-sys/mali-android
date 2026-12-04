@@ -417,6 +417,13 @@ class MaliViewModel(app:Application):AndroidViewModel(app){
   withContext(Dispatchers.IO){TemplatePacks.builtInsOnly(getApplication())}
   BankParsing.activate(TemplatePack(0,emptyList()));templatePackVersion=0;refresh()
  }}
+ fun reprocessAccount(accountId:String){if(!locked)perform{
+  val count=withContext(Dispatchers.IO){
+   val bank=BankRepository(checkNotNull(db));val engine=BankEngine(checkNotNull(repo),bank)
+   snapshot.sms.filter{it.status=="REVIEW"&&it.reason in setOf("account","direction","ready")&&BankEngine.mapped(snapshot,it)?.account?.id==accountId}.sortedBy{it.received}.count{engine.retryMapped(it,true)}
+  }
+  refresh();message=t("تم تحليل الحركات؛ سُجلت $count حركة موثقة","Reprocessed evidence; posted $count verified movements")
+ }}
  fun reprocessBank(from:String,to:String){if(!locked)perform{
   val start=SmsImport.parseDate(from);val end=SmsImport.parseDate(to)
   require(start<=end&&end<=LocalDate.now()&&start.plusYears(2)>=end)

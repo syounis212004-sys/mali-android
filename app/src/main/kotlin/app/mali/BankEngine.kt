@@ -175,10 +175,10 @@ class BankEngine(private val repo:JournalRepository,private val bank:BankReposit
  /** Re-evaluate a previously unmapped event after an explicit source/account binding. */
  suspend fun retryMapped(e:BankEvent,allowLearned:Boolean=false):Boolean{
   val snap=repo.bankSnapshot()
-  val event=snap.sms.singleOrNull{it.id==e.id&&it.status=="REVIEW"&&(it.reason=="account"||allowLearned&&it.reason=="direction")}?:return false
+  val event=snap.sms.singleOrNull{it.id==e.id&&it.status=="REVIEW"&&(it.reason=="account"||allowLearned&&it.reason in setOf("direction","ready"))}?:return false
   val m=mapped(snap,event)?:return false
   val p=m.parsed
-  if(allowLearned&&event.reason=="direction"&&(p.reference.isNullOrBlank()||event.body?.let(BankParser::parse) !is BankResult.Review))return false
+  if(allowLearned&&event.reason in setOf("direction","ready")&&(p.reference.isNullOrBlank()||event.reason=="direction"&&event.body?.let(BankParser::parse) !is BankResult.Review))return false
   if(!m.sender.auto||p.refund||p.fee!=null||snap.templates.any{it.id==event.patternKey&&it.blocked})return false
   val statementConflict=snap.entries.any{it.source?.startsWith("statement:")==true&&it.accountId==m.account.id&&(it.source=="statement:"+p.reference?.let{ref->BankParser.referenceId("ACCOUNT",m.account.id,ref)}||it.currency==m.account.currency&&it.minor==p.amount.minor&&it.kind in matchingKinds(p.income)&&Planning.day(it)==java.time.Instant.ofEpochMilli(event.received).atZone(java.time.ZoneId.systemDefault()).toLocalDate())}
   val ambiguous=statementConflict||snap.entries.any{it.accountId==m.account.id&&it.currency==p.amount.currency.name&&it.minor==p.amount.minor&&it.kind in matchingKinds(p.income)&&kotlin.math.abs(it.date-event.received)<=600000L&&p.reference==null}||
